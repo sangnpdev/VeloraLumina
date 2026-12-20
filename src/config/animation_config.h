@@ -50,7 +50,7 @@ struct AnimationConfig {
     bool blurEnabled = false;
     double blurIntensity = 0.0;      // 0..1
     // System integration (Phase 5). Win+Tab opens this overview instead of Task View; turning it
-    // off (or quitting the app) gives Win+Tab back to Windows. The hotkey below always works.
+    // off (or quitting the app) gives Win+Tab back to Windows. The hotkey below, if set, always works.
     bool takeoverWinTab = true;
     // "integration.winKeyAlone": a lone Win tap also opens the overview (Start then opens by click or Ctrl+Esc).
     // Needs takeoverWinTab; off by default.
@@ -62,7 +62,8 @@ struct AnimationConfig {
     bool compositionThumbnails = true;
     // The always-on overview hotkey ("integration.hotkey", see parseHotkey). Registered with RegisterHotKey, so unlike
     // the Win+Tab hook it also answers synthetic input, e.g. a touchpad gesture set to a custom shortcut in Windows.
-    std::string hotkey = "Ctrl+Alt+Space";
+    // Empty (the default) = no hotkey: Win+Tab (and the lone Win key, if on) open the overview.
+    std::string hotkey;
     // App Expose ("integration.appExposeHotkey"): the overview with only the windows of the foreground app (macOS:
     // three-finger swipe down). Also a RegisterHotKey, so a touchpad gesture set to this custom shortcut works.
     std::string appExposeHotkey = "Ctrl+Shift+Alt+Down";

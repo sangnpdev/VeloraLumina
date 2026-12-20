@@ -75,7 +75,7 @@ int App::run(HINSTANCE inst, const Options& opt) {
     if (!overlay_) return 1;
     startCompositor();
 
-    // The configured hotkey (default Ctrl+Alt+Space) always works (fallback when Win+Tab takeover is off or unavailable).
+    // The configured hotkey (none by default) always works (fallback when Win+Tab takeover is off or unavailable).
     // Bench runs leave every hotkey and the hook to the user's own instance.
     if (opt_.benchCycles == 0) {
         registerPrimaryHotkeys();
@@ -418,8 +418,9 @@ void App::registerPrimaryHotkeys() {
     UnregisterHotKey(overlay_, kHotkeyId);
     UnregisterHotKey(overlay_, kHotkeyAppExpose);
     Hotkey hk;
-    if (!parseHotkey(cfg_.hotkey, hk)) parseHotkey("Ctrl+Alt+Space", hk);
-    if (!RegisterHotKey(overlay_, kHotkeyId, hk.mods | MOD_NOREPEAT, hk.vk))
+    if (!parseHotkey(cfg_.hotkey, hk))
+        log::write("no overview hotkey");  // empty = off; config load rejects any other unparsable chord
+    else if (!RegisterHotKey(overlay_, kHotkeyId, hk.mods | MOD_NOREPEAT, hk.vk))
         log::write("ERROR RegisterHotKey(%s) failed: GetLastError=%lu (1409: another app already uses this chord)", cfg_.hotkey.c_str(), GetLastError());
     else
         log::write("hotkey %s registered", cfg_.hotkey.c_str());

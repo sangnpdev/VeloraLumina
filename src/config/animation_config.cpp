@@ -289,7 +289,7 @@ std::vector<std::string> loadAnimationConfig(std::string_view jsonText, Animatio
         r.boolean(*v, "integration", "sameAppCycleHotkey", c.sameAppCycleHotkey);
         r.text(*v, "integration", "hotkey", c.hotkey);
         r.text(*v, "integration", "appExposeHotkey", c.appExposeHotkey);
-        if (Hotkey hk; !parseHotkey(c.hotkey, hk))
+        if (Hotkey hk; !c.hotkey.empty() && !parseHotkey(c.hotkey, hk))
             errs.push_back("integration.hotkey \"" + c.hotkey + "\" is not a valid chord (example: \"Ctrl+Alt+Space\")");
         if (Hotkey hk; !parseHotkey(c.appExposeHotkey, hk))
             errs.push_back("integration.appExposeHotkey \"" + c.appExposeHotkey + "\" is not a valid chord (example: \"Ctrl+Shift+Alt+Down\")");

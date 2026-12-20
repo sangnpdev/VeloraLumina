@@ -1159,8 +1159,10 @@ TEST(hotkey_parsing) {
         CHECK(!parseHotkey(bad, h));
 
     AnimationConfig c;
-    CHECK(c.hotkey == "Ctrl+Alt+Space");
+    CHECK(c.hotkey.empty());  // no overview hotkey by default
     CHECK(loadAnimationConfig(R"({"integration": {"hotkey": "Ctrl+Shift+Alt+M"}})", c).empty() && c.hotkey == "Ctrl+Shift+Alt+M");
+    CHECK(loadAnimationConfig(R"({"integration": {"hotkey": ""}})", c).empty() && c.hotkey.empty());  // empty = off
+    CHECK(loadAnimationConfig(R"({"integration": {"hotkey": "Ctrl+Shift+Alt+M"}})", c).empty());
     CHECK(loadAnimationConfig(R"({"integration": {"hotkey": "Ctrl+Banana"}})", c).size() == 1 && c.hotkey == "Ctrl+Shift+Alt+M");  // rejected, unchanged
 
     AnimationConfig e;

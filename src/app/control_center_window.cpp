@@ -833,7 +833,7 @@ void ControlCenterWindow::rebuildScene() {
             const double cardTop = y;
             double cy = y + px(42.0);
             const std::pair<std::wstring, std::wstring> shortcuts[] = {
-                {L"Win + Tab  /  " + toWide(cfg.hotkey), T(L"Open or close Mission Control", L"Mở hoặc đóng Mission Control")},
+                {cfg.hotkey.empty() ? std::wstring(L"Win + Tab") : L"Win + Tab  /  " + toWide(cfg.hotkey), T(L"Open or close Mission Control", L"Mở hoặc đóng Mission Control")},
                 {T(L"Type any letters", L"Gõ tên cửa sổ"), T(L"Filter open windows with live search pill", L"Lọc nhanh cửa sổ kèm thanh tìm kiếm trực quan")},
                 {L"Space", T(L"Quick Look enlarged preview of hovered window", L"Phóng to xem nhanh cửa sổ đang trỏ chuột")},
                 {T(L"Drag card -> Top strip", L"Kéo thẻ -> Dải Desktop"), T(L"Move window to another virtual desktop", L"Chuyển cửa sổ sang màn hình ảo khác")},
@@ -874,8 +874,8 @@ void ControlCenterWindow::rebuildScene() {
             const double bw = std::floor((colW - pad * 2 - px(10.0)) * 0.5);
             const double bh = px(34.0);
             const std::wstring hkLbl = recordingHotkey_ == 1
-                ? T(L"Press shortcut... (Esc to cancel)", L"Bấm tổ hợp phím... (Esc hủy)")
-                : T(L"Overview Hotkey: ", L"Phím tắt tổng quan: ") + toWide(cfg.hotkey);
+                ? T(L"Press shortcut... (Esc cancel, Backspace off)", L"Bấm tổ hợp phím... (Esc hủy, Backspace tắt)")
+                : T(L"Overview Hotkey: ", L"Phím tắt tổng quan: ") + (cfg.hotkey.empty() ? T(L"Off", L"Tắt") : toWide(cfg.hotkey));
             const std::wstring axLbl = recordingHotkey_ == 2
                 ? T(L"Press shortcut... (Esc to cancel)", L"Bấm tổ hợp phím... (Esc hủy)")
                 : L"App Expose: " + toWide(cfg.appExposeHotkey);
@@ -2557,6 +2557,15 @@ LRESULT ControlCenterWindow::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_KEYDOWN:
         if (recordingHotkey_ != 0) {
             if (wp == VK_ESCAPE) {
+                recordingHotkey_ = 0;
+                rebuildScene();
+                InvalidateRect(hwnd_, nullptr, FALSE);
+                return 0;
+            }
+            if (wp == VK_BACK && recordingHotkey_ == 1 && host_.config && host_.applyConfig) {
+                AnimationConfig cfg = host_.config();
+                cfg.hotkey.clear();  // the overview hotkey is optional; Win+Tab stays
+                host_.applyConfig(cfg);
                 recordingHotkey_ = 0;
                 rebuildScene();
                 InvalidateRect(hwnd_, nullptr, FALSE);

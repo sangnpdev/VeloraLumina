@@ -55,7 +55,7 @@ back or stay off (ADR-010, ADR-011).
 
 | Action | Input |
 |---|---|
-| Open / close the overview | `Win+Tab` or `Ctrl+Alt+Space` (customizable in Control Center) |
+| Open / close the overview | `Win+Tab` (an extra hotkey can be set in Control Center) |
 | Filter windows while open | Start typing any letters (`Backspace` / `Esc` to clear, `Enter` to focus) |
 | Switch to a window | Click it, or arrow keys + `Enter` |
 | Leave the overview | `Esc`, click the background, or scroll down |
@@ -80,7 +80,7 @@ windows.
 ## Command line
 
 ```powershell
-VeloraLumina.exe                          # resident; Win+Tab (or Ctrl+Alt+Space) toggles the overview
+VeloraLumina.exe                          # resident; Win+Tab toggles the overview
 VeloraLumina.exe --show                   # also opens the overview immediately
 VeloraLumina.exe --no-takeover            # leave Win+Tab to Windows Task View
 VeloraLumina.exe --quit                   # stop the running instance (Win+Tab goes back to Task View)
@@ -104,7 +104,7 @@ Useful `integration` keys:
 |---|---|---|
 | `takeoverWinTab` | `true` | `false` gives Win+Tab back to Windows Task View |
 | `winKeyAlone` | `false` | `true`: a tap of Win alone opens the overview. Start still opens by click or `Ctrl+Esc` |
-| `hotkey` | `Ctrl+Alt+Space` | Always-on hotkey: Ctrl, Alt, Shift, Win + A–Z, 0–9, F1–F24, Space or an arrow |
+| `hotkey` | `""` (off) | Optional always-on hotkey: Ctrl, Alt, Shift, Win + A–Z, 0–9, F1–F24, Space or an arrow |
 | `appExposeHotkey` | `Ctrl+Shift+Alt+Down` | App Exposé chord; press it again to close |
 | `moveBetweenDesktops` | `true` | Drag windows between desktops (build 26200 only) |
 | `compositionThumbnails` | `true` | `false` uses plain DWM thumbnails everywhere |
