@@ -1081,6 +1081,8 @@ HWND App::topWindow(HWND except) const {
 }
 
 int App::cardAt(double x, double y) const {
+    // The hovered card is drawn enlarged (and on top): its whole picture counts, so the mouse can reach its close button.
+    if (const int fi = focusIndex(); fi >= 0 && fi < int(slots_.size()) && scaled(slots_[fi], cfg_.hoverScale).contains(x, y)) return fi;
     for (std::size_t i = 0; i < slots_.size(); ++i)
         if (slots_[i].contains(x, y)) return int(i);
     return -1;
