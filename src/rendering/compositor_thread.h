@@ -50,7 +50,7 @@ struct FrameSample {
 class CompositorThread {
 public:
     static constexpr UINT kMsgEnterDone = WM_APP + 1;  // posted to `notify`
-    static constexpr UINT kMsgExitDone = WM_APP + 2;   // wParam = selected HWND (may be null)
+    static constexpr UINT kMsgExitDone = WM_APP + 2;   // wParam = selected HWND (may be null), lParam = what exit() returned
     static constexpr UINT kMsgReady = WM_APP + 3;      // devices created, thread idle
 
     ~CompositorThread() { stop(); }
@@ -65,14 +65,15 @@ public:
     // its old place while its card flies.
     // veil: opacity of the Focus Dimmer that is up now, behind `veilBelow`. The first frame shows the screen just as dimmed
     // and the veil goes as the backdrop comes (with bare areas and thumbnail visuals only; 0 = none).
+    // still: no overview comes up. The cards stay on their windows, for a desktop slide that follows at once (ADR-020).
     void enter(std::vector<CardTarget> cards, std::vector<BackdropSpec> backdrops, StripContent strip, bool reducedMotion = false,
-               std::vector<Rect> bareAreas = {}, HWND veilBelow = nullptr, double veil = 0);
+               std::vector<Rect> bareAreas = {}, HWND veilBelow = nullptr, double veil = 0, bool still = false);
     // fromGesture: continue a scrub with the gesture spring instead of the exit spring.
     // veil: the Focus Dimmer comes back behind `selected` at this opacity; the last frame shows it, and the overview stays
     // up with it until clearVeil() (the dimmer must be up first, or the screen would brighten for a moment).
     // hold: the shell is still switching desktops. The overview ends as always, but its last picture (the cards on
     // their windows, the bare wallpaper) stays until release().
-    void exit(HWND selected, bool fromGesture = false, double veil = 0, bool hold = false);
+    LPARAM exit(HWND selected, bool fromGesture = false, double veil = 0, bool hold = false);
     void release();
     void clearVeil();  // after the overlay was hidden: veil off, kept thumbnails hidden
     // slideDir != 0: a desktop switch. The cards that left and the new ones slide toward -slideDir as one picture, the
@@ -119,7 +120,8 @@ private:
         Rect rect;            // QuickLook, Drag; CardClose (p: dpi scale, flag: mouse on the button)
         HWND veilHwnd = nullptr;  // Enter
         double veil = 0;          // Enter, Exit
-        bool hold = false;        // Exit
+        bool hold = false;        // Exit; Enter: still
+        LPARAM exitId = 0;        // Exit
     };
     struct Card {
         CardTarget target;
@@ -173,6 +175,8 @@ private:
     std::vector<Card> cards_;
     TransitionKind kind_ = TransitionKind::None;
     bool enterPending_ = false;  // an Enter is in flight; a Relayout must not swallow its EnterDone
+    LPARAM exits_ = 0;      // UI thread: exits asked for
+    LPARAM exitId_ = 0;     // the one running
     HWND selected_ = nullptr, focus_ = nullptr, zoom_ = nullptr;  // zoom_: card in Quick Look
     Rect zoomRect_;
     bool filterActive_ = false;

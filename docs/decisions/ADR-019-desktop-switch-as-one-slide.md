@@ -30,13 +30,13 @@ Switching desktops from the overview stuttered. Three causes, measured on build 
 5. **A click lands.** The cards of the target desktop slide straight to the real places of their windows while the overview
    goes. Its last picture is held until the switch is reported.
 6. **Ctrl+Win+Left/Right while the overview is open** are taken by the keyboard hook and use the same way. Outside the
-   overview they stay Windows' own.
+   overview they stay Windows' own unless the user turns on ADR-020.
 7. **A switch that is not ours gets no slide of ours**, as the shell already slides the whole screen, the overview with it.
 
 ## Known limits
 
 - Creating a desktop (`+`, Ctrl+N, Ctrl+Win+D) and removing one still go through the shell's shortcut and its animation.
   No public call creates a desktop, and ADR-010 keeps the internal `CreateDesktop` out.
-- Outside the overview, Windows animates its switches itself; the app has no part in that.
+- Outside the overview, Windows animates its switches itself; ADR-020 is an opt-in for Ctrl+Win+Left/Right.
 - Taking Ctrl+Win+Arrow needs the hook (`integration.takeoverWinTab`). Without it, Windows switches and animates.
 - A key pressed in the moment the helper window is in the foreground is lost.

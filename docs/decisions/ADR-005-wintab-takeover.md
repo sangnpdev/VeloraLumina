@@ -13,7 +13,7 @@ changes, and Task View must stay reachable if the app crashes.
 
 1. **`WH_KEYBOARD_LL` hook on a dedicated thread** (`src/input/keyboard_hook.*`). The callback runs
    the pure `WinTabDetector` (unit-tested) and returns within microseconds.
-   While the overview is open, Ctrl+Win+Left/Right are swallowed too and posted to it (ADR-019).
+   Ctrl+Win+Left/Right are taken the same way in the open overview, and elsewhere if the user turns that on (ADR-020).
 2. On Win+Tab (also Win+Shift+Tab; not with Ctrl or Alt) the Tab press, its repeats and its release
    are swallowed, and the hook injects the **bridge chord Ctrl+Alt+F24**. The app registers that chord
    with `RegisterHotKey`, with and without `MOD_WIN` (the user is still holding Win). This does two

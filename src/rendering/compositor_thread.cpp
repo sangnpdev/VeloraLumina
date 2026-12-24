@@ -67,8 +67,9 @@ void CompositorThread::warm(std::vector<CardTarget> cards) {
     post(std::move(c));
 }
 void CompositorThread::enter(std::vector<CardTarget> cards, std::vector<BackdropSpec> backdrops, StripContent strip, bool reducedMotion,
-                             std::vector<Rect> bareAreas, HWND veilBelow, double veil) {
+                             std::vector<Rect> bareAreas, HWND veilBelow, double veil, bool still) {
     Command c{Cmd::Enter};
+    c.hold = still;
     c.areas = std::move(bareAreas);
     c.veilHwnd = veilBelow;
     c.veil = veil;
@@ -78,13 +79,15 @@ void CompositorThread::enter(std::vector<CardTarget> cards, std::vector<Backdrop
     c.strip = std::move(strip);
     post(std::move(c));
 }
-void CompositorThread::exit(HWND selected, bool fromGesture, double veil, bool hold) {
+LPARAM CompositorThread::exit(HWND selected, bool fromGesture, double veil, bool hold) {
     Command c{Cmd::Exit};
+    c.exitId = ++exits_;
     c.hold = hold;
     c.hwnd = selected;
     c.flag = fromGesture;
     c.veil = veil;
     post(std::move(c));
+    return exits_;
 }
 void CompositorThread::release() { post(Command{Cmd::Release}); }
 void CompositorThread::clearVeil() { post(Command{Cmd::ClearVeil}); }
@@ -550,6 +553,7 @@ void CompositorThread::handle(Command& cmd, double now) {
 
     case Cmd::Exit: {
         selected_ = cmd.hwnd;
+        exitId_ = cmd.exitId;
         focus_ = nullptr;
         zoom_ = drag_ = nullptr;
         filterActive_ = false;
@@ -654,6 +658,7 @@ void CompositorThread::handle(Command& cmd, double now) {
             if (scene_.commit()) scene_.waitForCommit();
         }
         now = nowSec();
+        if (slide && !bareAreas_.empty()) bare_.jump(1.0);  // from an exit that was letting the windows show again
         if (slide) deskPage_.springTo(deskPage_.target() + dir, now, slideSpring(), kPageEps);
         const double page = deskPage_.target();
         std::vector<bool> moved(cards_.size(), false);  // explicit: a card whose thumbnail died must still be dropped
@@ -711,7 +716,8 @@ void CompositorThread::handle(Command& cmd, double now) {
             else focusAlpha_.springTo(0.0, now, cfg_.hoverSpring, kAlphaEps);
         }
         if (entering) {
-            presence_.easeTo(1.0, now, cfg_.dimInDuration, cfg_.dimInEasing);
+            if (cmd.hold) presence_.jump(0.0);
+            else presence_.easeTo(1.0, now, cfg_.dimInDuration, cfg_.dimInEasing);
             bare_.jump(1.0);  // the cards cover their windows now
             veil_ = cmd.veil;
             veilBelow(cmd.veilHwnd);
@@ -858,7 +864,7 @@ void CompositorThread::applyFrame(double now) {
         dropCards();
         scene_.commit();
         scene_.trim();
-        PostMessageW(notify_, kMsgExitDone, reinterpret_cast<WPARAM>(selected_), 0);
+        PostMessageW(notify_, kMsgExitDone, reinterpret_cast<WPARAM>(selected_), exitId_);
     } else if (enterPending_) {  // Enter, or a Relayout/interaction that interrupted it
         enterPending_ = false;
         PostMessageW(notify_, kMsgEnterDone, 0, 0);

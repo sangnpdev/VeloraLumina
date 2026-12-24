@@ -34,7 +34,8 @@ std::wstring widen(const std::string& utf8) {
     w.resize(MultiByteToWideChar(CP_UTF8, 0, utf8.data(), int(utf8.size()), w.data(), int(w.size())));
     return w;
 }
-constexpr int kHotkeyId = 1, kHotkeyBridgeWin = 2, kHotkeyBridge = 3, kHotkeyAppExpose = 4;
+constexpr int kHotkeyId = 1, kHotkeyBridgeWin = 2, kHotkeyBridge = 3, kHotkeyAppExpose = 4,
+              kHotkeyDesktopPrevWin = 5, kHotkeyDesktopPrev = 6, kHotkeyDesktopNextWin = 7, kHotkeyDesktopNext = 8;
 constexpr int kHotkeyTileLeft = 10, kHotkeyTileRight = 11, kHotkeyTileUp = 12, kHotkeyTileDown = 13, kHotkeyTileCenter = 14,
               kHotkeyTilePin = 15, kHotkeyTileNextMon = 16, kHotkeySameAppNext = 17, kHotkeySameAppPrev = 18;
 
@@ -54,14 +55,15 @@ std::wstring exePathOfWindow(HWND h) {
     for (auto& c : path) c = wchar_t(towlower(c));
     return path;
 }
-constexpr UINT_PTR kTimerBenchOpen = 1, kTimerBenchClose = 2, kTimerRefresh = 3, kTimerScrubEnd = 4, kTimerSwipeLock = 5, kTimerExitSwitch = 6, kTimerMove = 7, kTimerPlace = 8, kTimerClose = 9, kTimerCloseCheck = 10, kTimerTileVerify = 11, kTimerSwitch = 12;
+constexpr UINT_PTR kTimerBenchOpen = 1, kTimerBenchClose = 2, kTimerRefresh = 3, kTimerScrubEnd = 4, kTimerSwipeLock = 5, kTimerExitSwitch = 6, kTimerMove = 7, kTimerPlace = 8, kTimerClose = 9, kTimerCloseCheck = 10, kTimerTileVerify = 11, kTimerSwitch = 12, kTimerWallpaper = 13;
 // A destroyed window has no picture any more, so WM_CLOSE waits for the card to fade (the compositor takes 200 ms).
 constexpr UINT kCloseDelayMs = 210, kCloseCheckMs = 2000, kStayOnTopMs = 1000;
 constexpr UINT kPlaceDelayMs = 70;  // over a place before the cards make room
 constexpr UINT kNewDesktopTimeoutMs = 4000;  // creating a desktop, or coming back from it
-constexpr UINT kJumpTimeoutMs = 700;     // the shell reports a jump within 60 ms (measured)
+constexpr UINT kJumpTimeoutMs = 1500;    // the shell reports a jump within 60 ms, 785 ms when still busy with the one before (measured)
 constexpr UINT kSwitchTimeoutMs = 1500;  // per desktop: a shortcut is reported after 320 to 580 ms (measured)
 constexpr UINT kShellSlideMs = 360;      // after that report its own animation runs for 300 to 340 ms (measured)
+constexpr UINT kWallpaperMs = 3000;      // after a desktop switch, until Explorer answers quickly again
 constexpr UINT kMoveTimeoutMs = 1000;   // Explorer does not answer: give up on the move
 constexpr double kScrubTravel = 600.0;  // wheel units for a full scrub (5 mouse-wheel notches)
 constexpr int kSwipeThreshold = 240;    // horizontal wheel units for one desktop step
@@ -84,15 +86,7 @@ int App::run(HINSTANCE inst, const Options& opt) {
     if (opt_.benchCycles == 0) {
         registerPrimaryHotkeys();
         registerTilingHotkeys();
-        if (cfg_.takeoverWinTab && !opt_.noTakeover) {
-            // The hook turns Win+Tab into Ctrl+Alt+F24 (plus Win while the user holds it); both are ours.
-            const bool bridge = RegisterHotKey(overlay_, kHotkeyBridgeWin, MOD_WIN | MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, KeyboardHook::kBridgeKey) &&
-                                RegisterHotKey(overlay_, kHotkeyBridge, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, KeyboardHook::kBridgeKey);
-            if (!bridge) log::lastError("RegisterHotKey(bridge Ctrl+Alt+F24): Win+Tab takeover disabled");
-            else if (!hook_.start(opt_.hookAcceptInjected, cfg_.winKeyAlone)) log::write("Win+Tab takeover unavailable: hook not installed");
-        } else {
-            log::write("Win+Tab takeover off (%s)", opt_.noTakeover ? "--no-takeover" : "config");
-        }
+        startTakeover();
         tray_.add(overlay_, inst);
     }
 
@@ -262,6 +256,34 @@ void App::requestDesktop(int index, bool land) {
     if (land) close(topWindow(), "desktop");
 }
 
+void App::slideDesktop(int direction) {
+    if (!desktopState_ || desktopState_->current < 0 || newDesktop_ != NewDesktop::None) return;
+    const int to = (slideTo_ >= 0 ? slideTo_ : shownDesktop()) + direction;
+    if (to < 0 || to >= int(desktopState_->desktops.size())) return;
+    if (slideTo_ >= 0) { slideTo_ = to; return; }  // pressed again before the first one could start
+    if (state_ == State::Open || state_ == State::Opening) { requestDesktop(to); return; }
+    // Only where the slide can be ours from start to end; otherwise as if we had not taken the keys.
+    if (state_ == State::Idle && !jumpBroken_ && systemAnimationsOn() && cfg_.compositionThumbnails && thumbnailVisualsSupported()) {
+        appFilter_.clear();
+        open(false, true);
+        // The shell must not switch before our pictures are on screen, or the other desktop flashes up before the slide
+        // (seen when the first frame took 180 ms): kMsgEnterDone starts it.
+        slideTo_ = to;
+        return;
+    } else if (state_ == State::Closing && veilable_ && !jumpBroken_) {
+        state_ = State::Open;  // still sliding, or an overview on its way out: goes on from where the cards are
+    } else {
+        desktops_.step(direction);
+        return;
+    }
+    startSlide(to);
+}
+
+void App::startSlide(int to) {
+    requestDesktop(to, true);
+    if (state_ != State::Closing) close(previous_, "no desktop switch");
+}
+
 void App::finishLanding() {
     exitAfterSwitch_ = false;
     pendingDesktop_ = -1;
@@ -359,8 +381,7 @@ void App::refreshWindows(int slideDir, bool land) {
     if (focus_ && std::none_of(windows_.begin(), windows_.end(), [&](const WindowInfo& w) { return w.hwnd == focus_; })) focus_ = nullptr;
     log::write("windows changed while open: %zu now, slide %d%s", windows_.size(), slideDir, land ? ", landing" : "");
     if (land) {
-        slots_.clear();
-        for (const auto& w : windows_) slots_.push_back(toOverlay(w.bounds));
+        useRealSlots();
         auto there = cards();
         for (auto& c : there) c.labelHeight = 0;
         comp_.relayout(std::move(there), slideDir);
@@ -568,6 +589,34 @@ void App::updateSearchFilter() {
     }
 }
 
+// The hook turns the keys it takes into Ctrl+Alt+F-key chords (plus Win while the user holds it); all of them are ours.
+void App::startTakeover() {
+    for (int id = kHotkeyDesktopPrevWin; id <= kHotkeyDesktopNext; ++id) UnregisterHotKey(overlay_, id);
+    UnregisterHotKey(overlay_, kHotkeyBridgeWin);
+    UnregisterHotKey(overlay_, kHotkeyBridge);
+    if (!cfg_.takeoverWinTab || opt_.noTakeover) {
+        log::write("Win+Tab takeover off (%s)", opt_.noTakeover ? "--no-takeover" : "config");
+        return;
+    }
+    auto bridge = [&](int withWin, int without, WORD key) {
+        return RegisterHotKey(overlay_, withWin, MOD_WIN | MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, key) &&
+               RegisterHotKey(overlay_, without, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, key);
+    };
+    if (!bridge(kHotkeyBridgeWin, kHotkeyBridge, KeyboardHook::kBridgeKey)) {
+        log::lastError("RegisterHotKey(bridge Ctrl+Alt+F24): Win+Tab takeover disabled");
+        return;
+    }
+    desktopKeys_ = bridge(kHotkeyDesktopPrevWin, kHotkeyDesktopPrev, KeyboardHook::kDesktopPrevKey) &&
+                   bridge(kHotkeyDesktopNextWin, kHotkeyDesktopNext, KeyboardHook::kDesktopNextKey);
+    if (!desktopKeys_) log::lastError("RegisterHotKey(bridge Ctrl+Alt+F21/F22): Ctrl+Win+Left/Right stay with Windows");
+    updateDesktopKeys();
+    if (!hook_.start(opt_.hookAcceptInjected, cfg_.winKeyAlone)) log::write("Win+Tab takeover unavailable: hook not installed");
+}
+
+void App::updateDesktopKeys() {
+    KeyboardHook::takeDesktopKeys(desktopKeys_ && (cfg_.slideDesktopKeys || state_ == State::Open || state_ == State::Opening));
+}
+
 void App::applyConfigChanges(const AnimationConfig& next) {
     const bool hookChanged = (next.takeoverWinTab != cfg_.takeoverWinTab) || (next.winKeyAlone != cfg_.winKeyAlone);
     const bool hkChanged = (next.hotkey != cfg_.hotkey) || (next.appExposeHotkey != cfg_.appExposeHotkey);
@@ -591,14 +640,9 @@ void App::applyConfigChanges(const AnimationConfig& next) {
         focusDimmer_.configure(GetModuleHandleW(nullptr), cfg_.focusDimmerEnabled, cfg_.focusDimmerOpacity);
     if (hookChanged && opt_.benchCycles == 0) {
         hook_.stop();
-        UnregisterHotKey(overlay_, kHotkeyBridgeWin);
-        UnregisterHotKey(overlay_, kHotkeyBridge);
-        if (cfg_.takeoverWinTab && !opt_.noTakeover) {
-            const bool bridge = RegisterHotKey(overlay_, kHotkeyBridgeWin, MOD_WIN | MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, KeyboardHook::kBridgeKey) &&
-                                RegisterHotKey(overlay_, kHotkeyBridge, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, KeyboardHook::kBridgeKey);
-            if (bridge) hook_.start(opt_.hookAcceptInjected, cfg_.winKeyAlone);
-        }
+        startTakeover();
     }
+    updateDesktopKeys();
     if (compChanged && state_ == State::Idle) {
         comp_.stop();
         startCompositor();
@@ -821,6 +865,11 @@ LayoutParams App::layoutFor(const WindowInfo& w, Rect& area) const {
         area.h -= stripLayout_.band.h;
     }
     return lp;
+}
+
+void App::useRealSlots() {
+    slots_.clear();
+    for (const auto& w : windows_) slots_.push_back(toOverlay(w.bounds));
 }
 
 std::vector<CardTarget> App::cards() const {
@@ -1155,13 +1204,14 @@ void App::warmUp() {
     slots_.clear();
 }
 
-void App::open(bool keepSlots) {
+void App::open(bool keepSlots, bool still) {
     if (state_ == State::Open || state_ == State::Opening) return;
     const auto t0 = std::chrono::steady_clock::now();
     if (state_ == State::Idle) previous_ = GetForegroundWindow();
     windows_ = desktopWindows();
     applyAppFilter(windows_);
-    log::write("open: %zu windows", windows_.size());
+    if (still) std::erase_if(windows_, [](const WindowInfo& w) { return w.minimized; });
+    log::write("open: %zu windows%s", windows_.size(), still ? ", for a desktop slide" : "");
     for (auto& w : windows_) {
         char title[256 * 3];
         title[WideCharToMultiByte(CP_UTF8, 0, w.title.c_str(), int(w.title.size()), title, sizeof title - 1, nullptr, nullptr)] = 0;
@@ -1177,7 +1227,10 @@ void App::open(bool keepSlots) {
     const auto tEnum = std::chrono::steady_clock::now();
     auto strip = stripContent();  // first: plan() leaves room for the strip
     const auto tStrip = std::chrono::steady_clock::now();
-    auto cards = plan();
+    if (still) useRealSlots();
+    auto cards = still ? this->cards() : plan();
+    if (still)
+        for (auto& c : cards) c.labelHeight = 0;  // no titles in a slide
     const auto tPlan = std::chrono::steady_clock::now();
     focus_ = quickLook_ = nullptr;
     exitAfterSwitch_ = false;
@@ -1206,11 +1259,11 @@ void App::open(bool keepSlots) {
     if (!SetForegroundWindow(overlay_)) log::write("open: overlay could not take foreground (keyboard input unavailable)");
     const auto tShow = std::chrono::steady_clock::now();
     if (backdropCache_.empty()) backdropCache_ = backdrops();
-    comp_.enter(std::move(cards), backdropCache_, std::move(strip), reduced, std::move(bare), veilBelow, veil);
+    comp_.enter(std::move(cards), backdropCache_, std::move(strip), reduced, std::move(bare), veilBelow, veil, still);
     const auto tEnter = std::chrono::steady_clock::now();
     state_ = State::Opening;
     hookWindowEvents();
-    KeyboardHook::sendDesktopKeysTo(overlay_, kMsgDesktopCommand, kDesktopPrev, kDesktopNext);
+    updateDesktopKeys();
     using ms = std::chrono::duration<double, std::milli>;
     log::write("open: UI thread %.1f ms (windows %.1f, strip %.1f, layout %.1f, others %.1f, show %.1f, send %.1f, hooks %.1f)",
                ms(std::chrono::steady_clock::now() - t0).count(), ms(tEnum - t0).count(), ms(tStrip - tEnum).count(), ms(tPlan - tStrip).count(),
@@ -1221,6 +1274,7 @@ void App::close(HWND selected, const char* reason, bool fromGesture) {
     if (state_ == State::Idle || state_ == State::Closing) return;
     log::write("close: %s, selected %p", reason, static_cast<void*>(selected));
     state_ = State::Closing;
+    slideTo_ = -1;
     closedByScroll_ = fromGesture;
     sendCloses();
     endDrag(false);
@@ -1244,7 +1298,7 @@ void App::close(HWND selected, const char* reason, bool fromGesture) {
     scrubbing_ = false;
     KillTimer(overlay_, kTimerScrubEnd);
     unhookWindowEvents();
-    KeyboardHook::sendDesktopKeysTo(nullptr);
+    updateDesktopKeys();
     // Activate now so the real window is already on top (under the overlay) when the animation lands.
     // Minimized windows are restored at the end instead, to avoid the system restore animation mid-flight.
     if (!landing && selected && !IsIconic(selected)) WindowManager::activate(selected);
@@ -1259,7 +1313,7 @@ void App::close(HWND selected, const char* reason, bool fromGesture) {
         // Cross-fade Focus Dimmer in behind the activated window while the overview backdrop fades out.
         focusDimmer_.fadeInBehind(selected, std::max(0.20, cfg_.dimOutDuration));
     }
-    comp_.exit(selected, fromGesture, veil, landing);
+    exitId_ = comp_.exit(selected, fromGesture, veil, landing);
 }
 
 // Vertical scroll (two-finger touchpad swipe or wheel) scrubs the exit: progress follows the
@@ -1388,6 +1442,10 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             const char* why = wp == kHotkeyId ? "hotkey" : "win+tab";
             if (state_ == State::Open || state_ == State::Opening) close(previous_, why);
             else { log::write("open: %s", why); appFilter_.clear(); open(); }
+        } else if (wp == kHotkeyDesktopPrevWin || wp == kHotkeyDesktopPrev) {
+            slideDesktop(-1);
+        } else if (wp == kHotkeyDesktopNextWin || wp == kHotkeyDesktopNext) {
+            slideDesktop(1);
         } else if (wp == kHotkeyAppExpose) {
             if (state_ == State::Open || state_ == State::Opening) close(previous_, "app expose");
             else openAppExpose();
@@ -1613,8 +1671,12 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (state_ == State::Opening) {
             state_ = State::Open;
             focusDimmer_.setSuppressed(true, 0.0);  // under the backdrop now
+            if (slideTo_ >= 0) startSlide(std::exchange(slideTo_, -1));
         }
-        updateBackdrops(false);  // a slideshow may have moved on without telling us
+        // A slideshow may have moved on without telling us. Explorer answers, and it is busy for up to a second while and
+        // right after it switches desktops (measured): ask later then, or this thread misses the end of the switch.
+        if (state_ == State::Closing || pendingDesktop_ >= 0) backdropsDue_ = true;
+        else updateBackdrops(false);
         if (opt_.benchCycles > 0) {
             collectBenchSamples();
             if (opt_.benchDesktops) { benchDesktops(); return 0; }
@@ -1623,7 +1685,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case CompositorThread::kMsgExitDone: {
-        if (state_ != State::Closing) return 0;  // reopened mid-exit
+        if (state_ != State::Closing || lp != exitId_) return 0;  // reopened mid-exit
         HWND selected = reinterpret_cast<HWND>(wp);
         if (selected && IsIconic(selected)) WindowManager::activate(selected);
         const HWND veiled = std::exchange(exitVeil_, nullptr);
@@ -1644,6 +1706,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         effects_.setOverviewSuppressed(false, overviewGen_);
         if (!veiled) focusDimmer_.setSuppressed(false, std::max(0.20, cfg_.dimOutDuration));
         windowPin_.setSuppressed(false);
+        if (backdropsDue_) SetTimer(overlay_, kTimerWallpaper, kWallpaperMs, nullptr);
         if (opt_.benchCycles > 0) {
             collectBenchSamples();
             const bool timeUp = opt_.benchSeconds > 0 && GetTickCount64() - benchStart_ >= ULONGLONG(opt_.benchSeconds) * 1000;
@@ -1658,6 +1721,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == kTimerBenchClose) close(previous_, "bench");
         if (wp == kTimerRefresh) refreshWindows();
         if (wp == kTimerClose) sendCloses();
+        if (wp == kTimerWallpaper && state_ == State::Idle && std::exchange(backdropsDue_, false)) updateBackdrops(false);  // else after that close
         if (wp == kTimerCloseCheck) {  // still there: it refused, or is not done asking
             settleCloses(true);
             refreshWindows();
@@ -1675,6 +1739,10 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             moveDone(MoveResult::Broken);
         }
         if (wp == kTimerSwitch && pendingDesktop_ >= 0) {
+            // Timers run before the change event when this thread was held up: look before calling the switch lost.
+            const int was = desktopState_->current;
+            onDesktopChanged();
+            if (desktopState_->current != was) return 0;
             log::write("desktop: no switch to %d reported%s", pendingDesktop_, jumping_ ? ", trying the shortcut" : "");
             desktops_.endJump();
             if (std::exchange(jumping_, false)) {
@@ -1736,7 +1804,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         hook_.stop();  // give Win+Tab back to Windows first
         tray_.remove();
         comp_.stop();  // thumbnails must be unregistered while their destination window still exists
-        for (int id : {kHotkeyId, kHotkeyBridgeWin, kHotkeyBridge, kHotkeyAppExpose,
+        for (int id : {kHotkeyId, kHotkeyBridgeWin, kHotkeyBridge, kHotkeyAppExpose, kHotkeyDesktopPrevWin, kHotkeyDesktopPrev, kHotkeyDesktopNextWin, kHotkeyDesktopNext,
                        kHotkeyTileLeft, kHotkeyTileRight, kHotkeyTileUp, kHotkeyTileDown, kHotkeyTileCenter,
                        kHotkeyTilePin, kHotkeyTileNextMon, kHotkeySameAppNext, kHotkeySameAppPrev}) UnregisterHotKey(overlay_, id);
         PostQuitMessage(0);

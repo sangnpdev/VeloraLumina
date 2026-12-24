@@ -728,29 +728,34 @@ TEST(card_of_a_window_scaled_by_windows_is_complete) {
 }
 
 // Writes the real HKCU Run entry for a moment and restores whatever was there before.
-// ADR-019. The keys are injected with the hook accepting them; if it let them through, Windows would switch desktops.
-TEST(desktop_keys_go_to_the_open_overview_and_not_to_windows) {
-    constexpr UINT kMsg = WM_APP + 77;
+// ADR-019, ADR-020. The keys are injected with the hook accepting them; if it let them through, Windows would switch desktops.
+TEST(desktop_keys_become_our_chords_and_do_not_reach_windows) {
     HWND h = CreateWindowExW(0, L"Static", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    if (!RegisterHotKey(h, 1, MOD_WIN | MOD_CONTROL | MOD_ALT, KeyboardHook::kDesktopPrevKey) ||
+        !RegisterHotKey(h, 2, MOD_WIN | MOD_CONTROL | MOD_ALT, KeyboardHook::kDesktopNextKey)) {
+        std::printf("  SKIPPED: VeloraLumina is running and has these chords\n");
+        DestroyWindow(h);
+        return;
+    }
     VirtualDesktopProvider desktops;
     CHECK(desktops.init());
     const auto before = desktops.read();
     KeyboardHook hook;
     CHECK(hook.start(true));
-    KeyboardHook::sendDesktopKeysTo(h, kMsg, 1, 2);
-    std::vector<INPUT> in;
+    KeyboardHook::takeDesktopKeys(true);
+    std::vector<WPARAM> got;
+    // One event at a time, as from a keyboard: the hook puts its chord behind whatever is in the queue already.
     for (auto [vk, up] : {std::pair{VK_CONTROL, false}, {VK_LWIN, false}, {VK_RIGHT, false}, {VK_RIGHT, true}, {VK_LEFT, false}, {VK_LEFT, true}, {VK_LWIN, true}, {VK_CONTROL, true}}) {
         INPUT i{};
         i.type = INPUT_KEYBOARD;
         i.ki.wVk = WORD(vk);
         i.ki.dwFlags = (up ? KEYEVENTF_KEYUP : 0) | (vk == VK_CONTROL ? 0 : KEYEVENTF_EXTENDEDKEY);
-        in.push_back(i);
+        CHECK(SendInput(1, &i, sizeof(INPUT)) == 1);
+        Sleep(60);
+        for (MSG m; PeekMessageW(&m, h, WM_HOTKEY, WM_HOTKEY, PM_REMOVE);) got.push_back(m.wParam);
     }
-    CHECK(SendInput(UINT(in.size()), in.data(), sizeof(INPUT)) == in.size());
-    std::vector<WPARAM> got;
-    for (const ULONGLONG until = GetTickCount64() + 800; GetTickCount64() < until; Sleep(10))
-        for (MSG m; PeekMessageW(&m, h, kMsg, kMsg, PM_REMOVE);) got.push_back(m.wParam);
-    KeyboardHook::sendDesktopKeysTo(nullptr);
+    Sleep(500);  // time for a switch that must not happen
+    KeyboardHook::takeDesktopKeys(false);
     hook.stop();
     CHECK(got == (std::vector<WPARAM>{2, 1}));
     const auto after = desktops.read();

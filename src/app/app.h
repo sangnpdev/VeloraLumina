@@ -71,13 +71,15 @@ private:
     static void CALLBACK winEventProc(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD);
     LRESULT onMessage(UINT msg, WPARAM wp, LPARAM lp);
 
-    void open(bool keepSlots = false);  // keepSlots: every card returns to the slot it had
+    // keepSlots: every card returns to the slot it had. still: no overview, the cards stay on their windows (slideDesktop).
+    void open(bool keepSlots = false, bool still = false);
     void close(HWND selected, const char* reason, bool fromGesture = false);
     Rect toOverlay(Rect screenRect) const;
     StripContent stripContent();             // also updates stripLayout_ (hit-testing, layout area)
     std::vector<BackdropSpec> backdrops() const;
     void updateBackdrops(bool force);  // asks Windows for the wallpapers; hands them to the compositor when changed (or forced)
     std::vector<BackdropSpec> backdropCache_;  // asking takes several ms: not while opening
+    bool backdropsDue_ = false;                // to ask once the overview is closed
     void setFocus(HWND hwnd);
     int cardAt(double x, double y) const;
     HWND topWindow(HWND except = nullptr) const;  // top window that is not minimized, or null
@@ -115,6 +117,11 @@ private:
     void onDesktopChanged();
     // The overview shows the other desktop at once, long before the shell reports the switch. land: and leaves on it.
     void requestDesktop(int index, bool land = false);
+    void slideDesktop(int direction);  // Ctrl+Win+Left/Right, in the overview or not (ADR-020)
+    void startSlide(int to);           // its switch and its end, once the pictures are on screen
+    void startTakeover();
+    void updateDesktopKeys();
+    void useRealSlots();  // every card at the place of its window
     bool goToward(int index);  // straight there if possible, else one step
     void removeDesktop(int index);  // switches to it first when it is not current (the shell removes only the current one)
     int stripTileAt(double x, double y) const;  // tile (or its close button) under the point, or -1
@@ -197,6 +204,9 @@ private:
     std::vector<HWINEVENTHOOK> hooks_;
 
     KeyboardHook hook_;
+    bool desktopKeys_ = false;  // the chords for Ctrl+Win+Left/Right are ours
+    int slideTo_ = -1;  // desktop to slide to once the pictures are on screen
+    LPARAM exitId_ = 0;  // of the last close; an older one's kMsgExitDone does not count
     Tray tray_;
     bool rebuildPending_ = false;   // display changed / resumed while open: rebuild the scene after the exit
     ULONGLONG benchStart_ = 0;

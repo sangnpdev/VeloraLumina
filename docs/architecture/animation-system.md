@@ -333,6 +333,7 @@ rồi `settle` bằng spring). Card mới mọc từ slot thu nhỏ. Card biến
 - Card bị cắt ở mép màn hình của nó, không mờ đi. Preview mới được tạo xong rồi đồng hồ mới chạy.
 - Click vào tile: card của desktop đích trượt thẳng tới vị trí thật của cửa sổ trong lúc overview đóng; hình cuối được giữ
   tới khi shell báo đã chuyển.
+- `Ctrl+Win+←/→` ngoài overview (ADR-020, tắt mặc định): như click tile, nhưng card xuất phát ngay trên cửa sổ thật.
 - Lần chuyển không do app gây ra (tạo/xóa desktop, phím tắt của Windows): app không trượt, vì shell đã kéo cả màn hình.
 - Backdrop crossfade với parallax: cái cũ trôi `−dir·overscan·q`, cái mới trôi vào từ `+dir` và mờ dần lên. **Cái cũ giữ mờ
   đục** để cửa sổ thật không lộ ra giữa chừng.

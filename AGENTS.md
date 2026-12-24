@@ -50,6 +50,8 @@ Read `docs/architecture/system-design.md` and `docs/decisions/` before changing 
 - **Send `WM_CLOSE` only after the card has faded** (ADR-014): a destroyed window has no picture, and its card would flash.
 - **Switch desktops from the overview with `VirtualDesktopProvider::jump`** (ADR-019). The Ctrl+Win+Arrow shortcut makes the shell
   slide the whole screen, our topmost overlay included; do not add a slide of ours on top of it.
+- **Around a desktop switch Explorer is busy for up to a second**: do not call it from the UI thread then (`IDesktopWallpaper`), and
+  start a jump only when the overlay's first picture is on screen (ADR-020).
 - Retarget animations with `AnimatedValue::springTo` / `VisualMotion::springTo` from the current
   state. Never restart a card from a stored start rect: that drops velocity and causes a jolt.
 - Integration tests must pump messages while waiting (`pump()`), and must wait for the product's

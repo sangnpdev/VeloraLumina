@@ -15,7 +15,7 @@ class WinTabDetector {
 public:
     // Trigger = swallow and open/close the overview. TriggerWinUp = the Win key-up of a lone Win tap: swallow
     // it, send the bridge chord, then re-inject the key-up, so the shell sees a Win chord and keeps Start closed.
-    // DesktopPrev / DesktopNext = swallow and let the overview switch desktops itself (Ctrl+Win+Left/Right).
+    // DesktopPrev / DesktopNext = swallow and let the app switch desktops itself (Ctrl+Win+Left/Right).
     enum class Action { Pass, Swallow, Trigger, TriggerWinUp, DesktopPrev, DesktopNext };
 
     // acceptInjected: also react to synthetic Win+Tab (tests only; in normal use synthetic input is
@@ -24,7 +24,7 @@ public:
     explicit WinTabDetector(bool acceptInjected = false, bool winKeyAlone = false)
         : acceptInjected_(acceptInjected), winKeyAlone_(winKeyAlone) {}
 
-    // desktopKeys: the overview is open and takes Ctrl+Win+Left/Right.
+    // desktopKeys: the app takes Ctrl+Win+Left/Right now.
     Action onKey(const KeyEvent& e, bool desktopKeys = false);
 
 private:

@@ -18,21 +18,22 @@ namespace mc {
 class KeyboardHook {
 public:
     static constexpr WORD kBridgeKey = VK_F24;  // modifiers: Ctrl+Alt (Win too when the user holds it)
+    static constexpr WORD kDesktopPrevKey = VK_F21, kDesktopNextKey = VK_F22;  // same modifiers: Ctrl+Win+Left / Right
 
     ~KeyboardHook() { stop(); }
     // acceptInjected: tests only; winKeyAlone: a lone Win tap opens the overview. See WinTabDetector.
     bool start(bool acceptInjected, bool winKeyAlone = false);
     void stop();
     void reinstall();  // after resume / display change / overview close: re-arm in case Windows dropped it
-    // While the overview is open: Ctrl+Win+Left/Right post `msg` with wParam `prev` / `next` to it, and Windows does not
-    // see the arrow, so its own switch animation does not run. nullptr: the keys are Windows' again.
-    static void sendDesktopKeysTo(HWND overview, UINT msg = 0, WPARAM prev = 0, WPARAM next = 0);
+    // on: Ctrl+Win+Left/Right become bridge chords, and Windows does not see the arrow, so its own switch animation does
+    // not run. off: the keys are Windows' again.
+    static void takeDesktopKeys(bool on);
     bool active() const { return installed_; }
 
 private:
     static LRESULT CALLBACK proc(int code, WPARAM wp, LPARAM lp);
     void run(bool acceptInjected, bool winKeyAlone);
-    static void sendBridge(WORD winUp = 0);
+    static void sendBridge(WORD key, WORD winUp = 0);
 
     std::thread thread_;
     std::atomic<DWORD> threadId_{0};

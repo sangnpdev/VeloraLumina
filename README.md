@@ -104,6 +104,7 @@ Useful `integration` keys:
 |---|---|---|
 | `takeoverWinTab` | `true` | `false` gives Win+Tab back to Windows Task View |
 | `winKeyAlone` | `false` | `true`: a tap of Win alone opens the overview. Start still opens by click or `Ctrl+Esc` |
+| `slideDesktopKeys` | `false` | `true`: `Ctrl+Win+←` / `→` slide the windows at once instead of Windows' own animation (needs `takeoverWinTab`) |
 | `hotkey` | `""` (off) | Optional always-on hotkey: Ctrl, Alt, Shift, Win + A–Z, 0–9, F1–F24, Space or an arrow |
 | `appExposeHotkey` | `Ctrl+Shift+Alt+Down` | App Exposé chord; press it again to close |
 | `moveBetweenDesktops` | `true` | Drag windows between desktops (build 26200 only) |

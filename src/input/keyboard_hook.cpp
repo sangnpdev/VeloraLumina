@@ -11,9 +11,7 @@ constexpr UINT kMsgReinstall = WM_APP + 1;  // thread message to the hook thread
 // The hook procedure has no context parameter; one hook per process.
 WinTabDetector* g_detector = nullptr;
 HHOOK g_hook = nullptr;
-std::atomic<HWND> g_overview{nullptr};
-std::atomic<UINT> g_msg{0};
-std::atomic<WPARAM> g_prev{0}, g_next{0};
+std::atomic<bool> g_desktopKeys{false};
 }  // namespace
 
 bool KeyboardHook::start(bool acceptInjected, bool winKeyAlone) {
@@ -33,10 +31,7 @@ void KeyboardHook::stop() {
     ready_ = nullptr;
 }
 
-void KeyboardHook::sendDesktopKeysTo(HWND overview, UINT msg, WPARAM prev, WPARAM next) {
-    if (overview) { g_msg = msg; g_prev = prev; g_next = next; }
-    g_overview = overview;
-}
+void KeyboardHook::takeDesktopKeys(bool on) { g_desktopKeys = on; }
 
 void KeyboardHook::reinstall() {
     if (threadId_) PostThreadMessageW(threadId_, kMsgReinstall, 0, 0);
@@ -70,8 +65,8 @@ void KeyboardHook::run(bool acceptInjected, bool winKeyAlone) {
     log::write("keyboard hook removed");
 }
 
-void KeyboardHook::sendBridge(WORD winUp) {
-    // Ctrl+Alt+F24; modifiers the user already holds are left alone (same rule as desktop shortcuts).
+void KeyboardHook::sendBridge(WORD bridge, WORD winUp) {
+    // Ctrl+Alt+`bridge`; modifiers the user already holds are left alone (same rule as desktop shortcuts).
     // winUp: a Win key whose key-up the hook swallowed; it is released after the chord.
     std::vector<INPUT> in;
     auto key = [&](WORD vk, bool up) {
@@ -84,8 +79,8 @@ void KeyboardHook::sendBridge(WORD winUp) {
     const bool ctrlHeld = GetAsyncKeyState(VK_CONTROL) < 0, altHeld = GetAsyncKeyState(VK_MENU) < 0;
     if (!ctrlHeld) key(VK_CONTROL, false);
     if (!altHeld) key(VK_MENU, false);
-    key(kBridgeKey, false);
-    key(kBridgeKey, true);
+    key(bridge, false);
+    key(bridge, true);
     if (!altHeld) key(VK_MENU, true);
     if (!ctrlHeld) key(VK_CONTROL, true);
     if (winUp) key(winUp, true);
@@ -96,24 +91,19 @@ LRESULT CALLBACK KeyboardHook::proc(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION && g_detector) {
         const auto* k = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lp);
         const KeyEvent e{k->vkCode, wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN, (k->flags & LLKHF_INJECTED) != 0};
-        const HWND overview = g_overview;
-        const auto action = g_detector->onKey(e, overview != nullptr);
-        switch (action) {
+        switch (g_detector->onKey(e, g_desktopKeys)) {
         case WinTabDetector::Action::Trigger:
-            sendBridge();
+            sendBridge(kBridgeKey);
             return 1;
         case WinTabDetector::Action::TriggerWinUp:
-            sendBridge(WORD(k->vkCode));  // chord first, then the Win key-up: the shell keeps Start closed
+            sendBridge(kBridgeKey, WORD(k->vkCode));  // chord first, then the Win key-up: the shell keeps Start closed
             return 1;
         case WinTabDetector::Action::DesktopPrev:
-        case WinTabDetector::Action::DesktopNext: {
-            PostMessageW(overview, g_msg, action == WinTabDetector::Action::DesktopPrev ? g_prev : g_next, 0);
-            INPUT mask[2]{};  // an unassigned key: Windows saw no arrow and must not take Win for a lone tap
-            for (INPUT& i : mask) { i.type = INPUT_KEYBOARD; i.ki.wVk = 0xE8; }
-            mask[1].ki.dwFlags = KEYEVENTF_KEYUP;
-            SendInput(2, mask, sizeof(INPUT));
+            sendBridge(kDesktopPrevKey);
             return 1;
-        }
+        case WinTabDetector::Action::DesktopNext:
+            sendBridge(kDesktopNextKey);
+            return 1;
         case WinTabDetector::Action::Swallow:
             return 1;
         case WinTabDetector::Action::Pass:

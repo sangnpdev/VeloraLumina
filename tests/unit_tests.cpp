@@ -1134,7 +1134,7 @@ TEST(config_default_file_matches_defaults) {
     CHECK(c.dimInDuration == d.dimInDuration && c.dimOutDuration == d.dimOutDuration && c.hoverScale == d.hoverScale);
     CHECK(c.desktopDuration == d.desktopDuration && c.gestureRubberBand == d.gestureRubberBand && c.gestureProjection == d.gestureProjection);
     CHECK(c.minimizedStartScale == d.minimizedStartScale && c.blurEnabled == d.blurEnabled && c.blurIntensity == d.blurIntensity);
-    CHECK(c.takeoverWinTab == d.takeoverWinTab);
+    CHECK(c.takeoverWinTab == d.takeoverWinTab && c.slideDesktopKeys == d.slideDesktopKeys);
     CHECK(c.compositionThumbnails == d.compositionThumbnails);
     AnimationConfig off;
     CHECK(loadAnimationConfig(R"({"integration": {"takeoverWinTab": false}})", off).empty() && !off.takeoverWinTab);
@@ -1398,7 +1398,7 @@ TEST(wintab_detector) {
     CHECK(d.onKey({LAlt, false}) == A::Pass);
     CHECK(d.onKey({A_, true}) == A::Pass);  // other keys untouched
 
-    // Ctrl+Win+Left/Right: the overview's while it is open, once per press; Windows' otherwise.
+    // Ctrl+Win+Left/Right: ours while the app takes them, once per press; Windows' otherwise.
     constexpr std::uint32_t Left = 0x25, Right = 0x27;
     WinTabDetector k;
     k.onKey({LCtrl, true}, true);
@@ -1407,7 +1407,7 @@ TEST(wintab_detector) {
     k.onKey({LWin, true}, true);
     CHECK(k.onKey({Right, true}, true) == A::DesktopNext);
     CHECK(k.onKey({Right, true}, true) == A::Swallow);
-    CHECK(k.onKey({Right, false}, false) == A::Swallow);  // closed in between: still no lone key-up
+    CHECK(k.onKey({Right, false}, false) == A::Swallow);  // turned off in between: still no lone key-up
     CHECK(k.onKey({Right, true}, false) == A::Pass);
     CHECK(k.onKey({Right, false}, false) == A::Pass);
     CHECK(k.onKey({Left, true}, true) == A::DesktopPrev);
@@ -2768,6 +2768,7 @@ TEST(animation_config_serialize_roundtrip) {
     a.hoverScale = 1.06;
     a.takeoverWinTab = false;
     a.winKeyAlone = true;
+    a.slideDesktopKeys = true;
     a.trafficLights = false;
     a.moveBetweenDesktops = false;
     a.entranceSpring = ui::springsForFeel(ui::FeelPreset::Snappy).entrance;
@@ -2794,6 +2795,7 @@ TEST(animation_config_serialize_roundtrip) {
     CHECK_NEAR(b.hoverScale, a.hoverScale, 1e-6);
     CHECK(b.takeoverWinTab == a.takeoverWinTab);
     CHECK(b.winKeyAlone == a.winKeyAlone);
+    CHECK(b.slideDesktopKeys == a.slideDesktopKeys);
     CHECK(b.trafficLights == a.trafficLights);
     CHECK(b.moveBetweenDesktops == a.moveBetweenDesktops);
     CHECK_NEAR(b.entranceSpring.stiffness, a.entranceSpring.stiffness, 1e-6);
