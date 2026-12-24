@@ -39,7 +39,8 @@ app: without it, apps, sums and the weather still work, and the panel says what 
    a thumbnail.
 6. **Windows.UI.Composition for this one window.** Blurred glass with corners of 24 px is not possible with the DWM backdrop
    (fixed small corners) or with DirectComposition (no blur of what is behind). Movement still comes from `mc::anim` and the
-   frame pacer. With transparency effects off, on Windows 10 and with high contrast, the panel is opaque.
+   frame pacer. The glass recolors what is behind it (more saturated, lighter, a little blue) instead of a tint on top, which made it
+   gray over dark windows. With transparency effects off, on Windows 10 and with high contrast, the panel is opaque.
 7. **A real edit control takes the keys**, invisible, under our own text. Input methods, the clipboard, undo and screen readers
    work as everywhere. A hidden live region tells screen readers the chosen row.
 8. **The window, its device and the threads exist while the option is on**, so the panel opens at once.

@@ -14,11 +14,13 @@
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <uiautomation.h>
+#include <windows.graphics.effects.interop.h>
 #include <windows.ui.composition.interop.h>
 #include <windowsx.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Foundation.Numerics.h>
 #include <winrt/Windows.Graphics.DirectX.h>
+#include <winrt/Windows.Graphics.Effects.h>
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.Composition.Desktop.h>
 #include <winrt/Windows.UI.Composition.h>
@@ -48,6 +50,9 @@ using search::Item;
 using search::SearchEngine;
 namespace wuc = winrt::Windows::UI::Composition;
 namespace abi = ABI::Windows::UI::Composition;
+namespace wfn = winrt::Windows::Foundation::Numerics;
+namespace wge = winrt::Windows::Graphics::Effects;
+namespace awge = ABI::Windows::Graphics::Effects;
 
 namespace {
 
@@ -79,7 +84,7 @@ bool highContrast() {
     return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof hc, &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON);
 }
 
-Colors makeColors(bool light, bool glass) {
+Colors makeColors(bool light) {
     if (highContrast()) {
         const auto text = sys(COLOR_WINDOWTEXT), back = sys(COLOR_WINDOW), hot = sys(COLOR_HIGHLIGHT), hotText = sys(COLOR_HIGHLIGHTTEXT);
         return {text, text, text, hot, hotText, hot, hotText, back, back, text};
@@ -87,11 +92,41 @@ Colors makeColors(bool light, bool glass) {
     // #87CEFA is a light colour: white on it is unreadable (1.7:1), so its text is dark in both themes.
     const auto accent = rgba(135, 206, 250, 1), onAccent = rgba(12, 14, 24, 1);
     if (light)
-        return {rgba(18, 19, 28, 1), rgba(38, 40, 66, .72f), rgba(60, 64, 110, .16f), rgba(135, 206, 250, .85f), rgba(12, 14, 24, 1), accent,
-                onAccent, rgba(255, 255, 255, .34f), rgba(232, 235, 251, glass ? .66f : 1.f), rgba(255, 255, 255, .78f)};
+        return {rgba(18, 19, 28, 1), rgba(30, 34, 62, .80f), rgba(60, 64, 110, .16f), rgba(135, 206, 250, .85f), rgba(12, 14, 24, 1), accent,
+                onAccent, rgba(255, 255, 255, .34f), rgba(232, 238, 251, 1), rgba(255, 255, 255, .78f)};
     return {rgba(255, 255, 255, 1), rgba(255, 255, 255, .68f), rgba(255, 255, 255, .17f), rgba(255, 255, 255, .19f), rgba(255, 255, 255, 1), accent,
-            onAccent, rgba(255, 255, 255, .11f), rgba(30, 30, 46, glass ? .64f : 1.f), rgba(255, 255, 255, .30f)};
+            onAccent, rgba(255, 255, 255, .11f), rgba(30, 30, 46, 1), rgba(255, 255, 255, .30f)};
 }
+
+// The color of the glass: what is behind it, more saturated, times `gain`, plus a color. A plain tint on top would gray it.
+struct GlassTone { float saturation, gain, r, g, b; };
+constexpr GlassTone kLightGlass{2.0f, .37f, .60f, .64f, .80f}, kDarkGlass{1.8f, .55f, .05f, .055f, .10f};
+
+// Direct2D's color matrix as a composition effect. Windows has the interface, only Win2D the ready-made classes.
+struct ToneEffect : winrt::implements<ToneEffect, wge::IGraphicsEffect, wge::IGraphicsEffectSource, awge::IGraphicsEffectD2D1Interop> {
+    std::array<winrt::Windows::Foundation::IInspectable, 3> values;
+    wuc::CompositionEffectSourceParameter behind{L"behind"};
+    winrt::hstring name;
+
+    explicit ToneEffect(const GlassTone& t) {
+        const float s = t.saturation, k = t.gain, r = .2126f * (1 - s), g = .7152f * (1 - s), b = .0722f * (1 - s);
+        using V = winrt::Windows::Foundation::PropertyValue;
+        values = {V::CreateSingleArray(std::array<float, 20>{(r + s) * k, r * k, r * k, 0, g * k, (g + s) * k, g * k, 0, b * k, b * k, (b + s) * k, 0, 0, 0, 0, 1, t.r, t.g, t.b, 0}),
+                  V::CreateUInt32(D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED), V::CreateBoolean(true)};
+    }
+    winrt::hstring Name() const { return name; }
+    void Name(const winrt::hstring& n) { name = n; }
+    HRESULT __stdcall GetEffectId(GUID* id) noexcept override { *id = CLSID_D2D1ColorMatrix; return S_OK; }
+    HRESULT __stdcall GetNamedPropertyMapping(LPCWSTR, UINT*, awge::GRAPHICS_EFFECT_PROPERTY_MAPPING*) noexcept override { return E_INVALIDARG; }
+    HRESULT __stdcall GetPropertyCount(UINT* n) noexcept override { *n = UINT(values.size()); return S_OK; }
+    HRESULT __stdcall GetProperty(UINT i, ABI::Windows::Foundation::IPropertyValue** v) noexcept override {
+        return i < values.size() ? HRESULT(values[i].as(__uuidof(ABI::Windows::Foundation::IPropertyValue), reinterpret_cast<void**>(v))) : E_BOUNDS;
+    }
+    HRESULT __stdcall GetSource(UINT i, awge::IGraphicsEffectSource** s) noexcept override {
+        return i == 0 ? HRESULT(behind.as(__uuidof(awge::IGraphicsEffectSource), reinterpret_cast<void**>(s))) : E_BOUNDS;
+    }
+    HRESULT __stdcall GetSourceCount(UINT* n) noexcept override { *n = 1; return S_OK; }
+};
 
 D2D1_RECT_F toRc(const Rect& r) { return {float(r.x), float(r.y), float(r.right()), float(r.bottom())}; }
 D2D1_ROUNDED_RECT toRr(const Rect& r, double rad) { return {toRc(r), float(rad), float(rad)}; }
@@ -364,17 +399,35 @@ struct SearchPanel::Impl {
         winrt::check_hresult(interop->EndDraw());
     }
 
+    // White light along a line across the panel. from, to: parts of its size; stops: place and opacity.
+    wuc::CompositionBrush shine(wfn::float2 from, wfn::float2 to, std::initializer_list<std::pair<float, float>> stops) const {
+        const auto b = compositor.CreateLinearGradientBrush();
+        b.StartPoint(from);
+        b.EndPoint(to);
+        for (const auto& [at, alpha] : stops) b.ColorStops().Append(compositor.CreateColorGradientStop(at, toUi(rgba(255, 255, 255, alpha))));
+        return b;
+    }
+
     // What depends on the theme or the scale of the screen.
     void prepare() {
         const bool light = personalize(L"AppsUseLightTheme") != 0;
         glassOn = personalize(L"EnableTransparency") != 0 && !highContrast() && windowsBuild() >= 22000;
-        colors = makeColors(light, glassOn);
+        colors = makeColors(light);
         const BOOL behind = glassOn;
         DwmSetWindowAttribute(hwnd, 17 /*DWMWA_USE_HOSTBACKDROPBRUSH*/, &behind, sizeof behind);
-        glass.Brush(glassOn ? compositor.CreateHostBackdropBrush().as<wuc::CompositionBrush>() : nullptr);
-        tint.Brush(compositor.CreateColorBrush(toUi(colors.tint)));
+        if (glassOn) {
+            const auto toned = compositor.CreateEffectFactory(winrt::make<ToneEffect>(light ? kLightGlass : kDarkGlass)).CreateBrush();
+            toned.SetSourceParameter(L"behind", compositor.CreateHostBackdropBrush());
+            glass.Brush(toned);
+            tint.Brush(shine({0.f, 0.f}, {0.f, 1.f}, {{0.f, light ? .34f : .12f}, {.3f, light ? .08f : .03f}, {1.f, light ? .10f : .02f}}));
+            // Light from the top left: it catches that edge and, through the glass, the opposite one.
+            frameLine.StrokeBrush(shine({0.f, 0.f}, {1.f, 1.f}, {{0.f, 1.f}, {.35f, light ? .70f : .30f}, {.65f, light ? .55f : .20f}, {1.f, light ? 1.f : .70f}}));
+        } else {
+            glass.Brush(nullptr);
+            tint.Brush(compositor.CreateColorBrush(toUi(colors.tint)));
+            frameLine.StrokeBrush(compositor.CreateColorBrush(toUi(colors.border)));
+        }
         caret.Brush(compositor.CreateColorBrush(toUi(light ? rgba(20, 120, 190, 1) : colors.text)));
-        frameLine.StrokeBrush(compositor.CreateColorBrush(toUi(colors.border)));
         if (builtScale == scale) return;
         builtScale = scale;
         icons.clear();
