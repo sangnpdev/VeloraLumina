@@ -43,7 +43,9 @@ GUID toGuid(const DesktopId& id) {
 // Presses modifiers, taps `key`, releases modifiers in reverse order. One SendInput call so the
 // chord cannot interleave with other input. A modifier the user is already holding (Ctrl in the
 // overview's Ctrl+Arrow) is neither pressed nor released, so their physical key state survives.
-// A held Alt (Alt+click on a desktop tile) would make it another shortcut: released for the tap only.
+// A held Alt (Alt+click on a desktop tile) would make it another shortcut, so it is released.
+// It must not be pressed again: this may be the Alt of our own bridge chord, on its way up, and then nobody would release it.
+// A key the user really holds repeats by itself.
 bool sendChord(std::initializer_list<WORD> requested, WORD key) {
     std::vector<WORD> modifiers;
     for (WORD m : requested) {
@@ -64,7 +66,6 @@ bool sendChord(std::initializer_list<WORD> requested, WORD key) {
     if (alt) inputs.push_back(make(VK_MENU, true));
     inputs.push_back(make(key, false));
     inputs.push_back(make(key, true));
-    if (alt) inputs.push_back(make(VK_MENU, false));
     for (auto it = modifiers.rbegin(); it != modifiers.rend(); ++it) inputs.push_back(make(*it, true));
     const UINT sent = SendInput(UINT(inputs.size()), inputs.data(), sizeof(INPUT));
     if (sent != inputs.size()) {

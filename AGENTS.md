@@ -31,6 +31,8 @@ Read `docs/architecture/system-design.md` and `docs/decisions/` before changing 
   config (`integration.takeoverWinTab`) and `--no-takeover`.
 - **Keyboard hook callback** (`src/input/keyboard_hook.cpp`) must stay trivial: no I/O, no locks, no
   logging inside `proc`. Windows silently drops a hook that exceeds `LowLevelHooksTimeout`.
+- **Never inject a key-down without its key-up in the same `SendInput`.** `GetAsyncKeyState` also reports keys of our own chords that are
+  still on their way up, so "put it back as it was" leaves the key stuck (Alt did, until 0.11.1).
 - **Detector ignores synthetic input** by default; keep it that way or injected bridge keys loop.
 - **Desktop tests change the user's session.** `desktop_tests.exe` and `scripts/desktop-smoke.ps1`
   create one desktop and remove only that one after checking its id. Never remove a desktop you did

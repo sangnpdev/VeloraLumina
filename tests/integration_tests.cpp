@@ -874,6 +874,77 @@ TEST(win_tap_works_after_win_was_let_go_on_another_desktop) {
     DestroyWindow(h);
 }
 
+// Our chord holds Alt for a moment. The desktop shortcut sent right after it took that for the user's Alt and pressed it again for good:
+// from then on S opened a menu in the app in front. The arrow points where there is no desktop, so nothing is switched.
+TEST(no_modifier_stays_down_after_our_chords) {
+    VirtualDesktopProvider desktops;
+    const auto state = desktops.init() ? desktops.read() : std::nullopt;
+    const int last = state ? int(state->desktops.size()) - 1 : -1;
+    if (last < 0 || (state->current != 0 && state->current != last)) {
+        std::printf("  SKIPPED: needs the first or the last desktop\n");
+        return;
+    }
+    const int direction = state->current == 0 ? -1 : 1;
+    const WORD arrow = direction < 0 ? VK_LEFT : VK_RIGHT;
+    HWND h = CreateWindowExW(0, L"Static", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    if (!RegisterHotKey(h, 1, MOD_WIN | MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, direction < 0 ? KeyboardHook::kDesktopPrevKey : KeyboardHook::kDesktopNextKey) ||
+        !RegisterHotKey(h, 2, MOD_WIN | MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, KeyboardHook::kSearchKey)) {
+        std::printf("  SKIPPED: VeloraLumina is running and has these chords\n");
+        DestroyWindow(h);
+        return;
+    }
+    const auto press = [](std::initializer_list<int> keys) {  // negative: up
+        std::vector<INPUT> in;
+        for (const int k : keys) {
+            const WORD vk = WORD(std::abs(k));
+            INPUT i{};
+            i.type = INPUT_KEYBOARD;
+            i.ki.wVk = vk;
+            i.ki.dwFlags = (k < 0 ? KEYEVENTF_KEYUP : 0) | (vk == VK_LWIN || vk == VK_LEFT || vk == VK_RIGHT ? KEYEVENTF_EXTENDEDKEY : 0);
+            in.push_back(i);
+        }
+        SendInput(UINT(in.size()), in.data(), sizeof(INPUT));
+    };
+    // The keys come from another thread, as from a keyboard: this one has the hotkey while the rest of the chord is on its way.
+    const auto pressForHotkey = [&](std::initializer_list<int> keys, auto then) {
+        std::thread typing([&] { press(keys); });
+        bool got = false;
+        MSG m;
+        for (const ULONGLONG end = GetTickCount64() + 500; !got && GetTickCount64() < end;) {
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 50, QS_ALLINPUT);
+            got = PeekMessageW(&m, h, WM_HOTKEY, WM_HOTKEY, PM_REMOVE);
+        }
+        if (got) then();
+        typing.join();
+        return got;
+    };
+    KeyboardHook hook;
+    CHECK(hook.start(true));
+    int chords = 0, stuck = 0;
+    const auto count = [&] {
+        Sleep(60);
+        for (const int vk : {VK_MENU, VK_CONTROL, VK_SHIFT, VK_LWIN})
+            if (GetAsyncKeyState(vk) < 0) { ++stuck; press({-vk}); }
+    };
+    for (int i = 0; i < 15; ++i) {
+        KeyboardHook::takeDesktopKeys(true);
+        chords += pressForHotkey({VK_CONTROL, VK_LWIN, arrow}, [&] {
+            KeyboardHook::takeDesktopKeys(false);  // the hook accepts injected keys here and must let the next ones through
+            CHECK(desktops.step(direction));
+        });
+        press({-int(arrow), -VK_LWIN, -VK_CONTROL});
+        count();
+        KeyboardHook::takeSearchTap(true);
+        chords += pressForHotkey({VK_LWIN, -VK_LWIN}, [] {});
+        KeyboardHook::takeSearchTap(false);
+        count();
+    }
+    hook.stop();
+    CHECK(chords == 30);
+    CHECK(stuck == 0);
+    DestroyWindow(h);
+}
+
 // ADR-021. A new file with a name nobody else has is found through Everything, and an app through the shell.
 TEST(search_finds_files_and_apps) {
     using namespace mc::search;
