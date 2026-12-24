@@ -20,7 +20,7 @@ VeloraLumina $version
 Run VeloraLumina.exe. It is not signed: if Windows shows "Windows protected your PC", click
 More info, then Run anyway. It stays in the background with an icon in the notification area
 (click: open the overview; right-click: Start with Windows, Quit).
-  Win+Tab          open / close the overview (Ctrl+Alt+Space always works too)
+  Win+Tab          open / close the overview
   VeloraLumina.exe --autostart on|off   start with Windows (per-user Run entry)
   VeloraLumina.exe --quit          stop it
   VeloraLumina.exe --no-takeover   run without taking over Win+Tab
@@ -29,6 +29,8 @@ Settings: copy config.default.json to %LOCALAPPDATA%\MissionControl\config.json 
 "integration": { "takeoverWinTab": false } gives Win+Tab back to Windows Task View.
 "integration": { "winKeyAlone": true } makes a tap of the Win key alone open the overview
 (instead of Start; Start still opens by click or Ctrl+Esc).
+"integration": { "search": true } makes Win+S open the search panel instead of Windows Search
+(files need Everything from voidtools.com, installed and running).
 Nothing in Windows settings or the registry is changed; quitting the app restores everything.
 Log and crash dumps: %LOCALAPPDATA%\MissionControl\
 "@ | Set-Content -Encoding utf8 (Join-Path $stage 'QUICKSTART.txt')
