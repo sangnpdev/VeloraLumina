@@ -1136,7 +1136,7 @@ TEST(config_default_file_matches_defaults) {
     CHECK(c.dimInDuration == d.dimInDuration && c.dimOutDuration == d.dimOutDuration && c.hoverScale == d.hoverScale);
     CHECK(c.desktopDuration == d.desktopDuration && c.gestureRubberBand == d.gestureRubberBand && c.gestureProjection == d.gestureProjection);
     CHECK(c.minimizedStartScale == d.minimizedStartScale && c.blurEnabled == d.blurEnabled && c.blurIntensity == d.blurIntensity);
-    CHECK(c.takeoverWinTab == d.takeoverWinTab && c.slideDesktopKeys == d.slideDesktopKeys && c.search == d.search);
+    CHECK(c.takeoverWinTab == d.takeoverWinTab && c.slideDesktopKeys == d.slideDesktopKeys && c.search == d.search && c.searchWithWinKey == d.searchWithWinKey);
     CHECK(c.compositionThumbnails == d.compositionThumbnails);
     AnimationConfig off;
     CHECK(loadAnimationConfig(R"({"integration": {"takeoverWinTab": false}})", off).empty() && !off.takeoverWinTab);
@@ -2772,6 +2772,7 @@ TEST(animation_config_serialize_roundtrip) {
     a.winKeyAlone = true;
     a.slideDesktopKeys = true;
     a.search = true;
+    a.searchWithWinKey = true;
     a.trafficLights = false;
     a.moveBetweenDesktops = false;
     a.entranceSpring = ui::springsForFeel(ui::FeelPreset::Snappy).entrance;
@@ -2798,7 +2799,7 @@ TEST(animation_config_serialize_roundtrip) {
     CHECK_NEAR(b.hoverScale, a.hoverScale, 1e-6);
     CHECK(b.takeoverWinTab == a.takeoverWinTab);
     CHECK(b.winKeyAlone == a.winKeyAlone);
-    CHECK(b.slideDesktopKeys == a.slideDesktopKeys && b.search == a.search);
+    CHECK(b.slideDesktopKeys == a.slideDesktopKeys && b.search == a.search && b.searchWithWinKey == a.searchWithWinKey);
     CHECK(b.trafficLights == a.trafficLights);
     CHECK(b.moveBetweenDesktops == a.moveBetweenDesktops);
     CHECK_NEAR(b.entranceSpring.stiffness, a.entranceSpring.stiffness, 1e-6);
@@ -2875,6 +2876,17 @@ TEST(search_key_is_taken_only_as_win_s) {
     }
     CHECK(key(win, true, false) == A::Pass && key(s, true, false) == A::Pass && key(s, false, false) == A::Pass);
     CHECK(d.onKey({s, true, true}, false, true) == A::Pass);  // synthetic
+}
+
+TEST(search_opens_on_a_lone_win_tap) {
+    using A = WinTabDetector::Action;
+    constexpr std::uint32_t win = 0x5B, s = 0x53, e = 0x45;
+    WinTabDetector d(false, true);  // winKeyAlone is on as well: search goes first
+    const auto key = [&](std::uint32_t vk, bool down, bool tap = true) { return d.onKey({vk, down}, false, true, tap); };
+    CHECK(key(win, true) == A::Pass && key(win, true) == A::Pass && key(win, false) == A::SearchWinUp);
+    CHECK(key(win, true) == A::Pass && key(e, true) == A::Pass && key(e, false) == A::Pass && key(win, false) == A::Pass);  // Win+E
+    CHECK(key(win, true) == A::Pass && key(s, true) == A::Search && key(s, false) == A::Swallow && key(win, false) == A::Pass);  // once
+    CHECK(key(win, true, false) == A::Pass && key(win, false, false) == A::TriggerWinUp);
 }
 
 TEST(search_folds_vietnamese) {

@@ -24,6 +24,8 @@ app: without it, apps, sums and the weather still work, and the panel says what 
 
 1. **Win+S is taken like Win+Tab.** The hook swallows S and injects our chord, Ctrl+Alt+F20. Only without Shift, Ctrl and Alt:
    Win+Shift+S stays the screenshot. `VeloraLumina.exe --search` does the same for scripts and other launchers.
+   With `integration.searchWithWinKey` (off by default) a tap of Win alone opens the panel too, the way `winKeyAlone` opens the
+   overview (ADR-005, point 5); if both are on, search wins. Start still opens by click or Ctrl+Esc.
 2. **Everything is asked over its window messages** (`WM_COPYDATA`), from a thread of its own. If it does not run, it is started
    with `-startup`, which shows no window. No DLL of it is loaded.
 3. **Several questions, best first.** Names that begin with the text, then names that contain every word, both without folders

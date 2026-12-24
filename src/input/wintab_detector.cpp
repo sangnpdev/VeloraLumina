@@ -11,7 +11,7 @@ constexpr std::uint32_t kShift = 0x10, kLShift = 0xA0, kRShift = 0xA1;
 constexpr std::uint32_t kLeft = 0x25, kRight = 0x27, kS = 0x53;
 }  // namespace
 
-WinTabDetector::Action WinTabDetector::onKey(const KeyEvent& e, bool desktopKeys, bool searchKey) {
+WinTabDetector::Action WinTabDetector::onKey(const KeyEvent& e, bool desktopKeys, bool searchKey, bool searchTap) {
     if (e.injected && !acceptInjected_) return Action::Pass;
 
     if (e.vk == kLWin || e.vk == kRWin) {
@@ -23,7 +23,8 @@ WinTabDetector::Action WinTabDetector::onKey(const KeyEvent& e, bool desktopKeys
         }
         const bool tap = winAlone_ && !lwin_ && !rwin_;
         if (!lwin_ && !rwin_) winAlone_ = false;
-        return tap && winKeyAlone_ ? Action::TriggerWinUp : Action::Pass;
+        if (!tap) return Action::Pass;
+        return searchTap ? Action::SearchWinUp : winKeyAlone_ ? Action::TriggerWinUp : Action::Pass;
     }
     if (e.down) winAlone_ = false;  // any other key makes it a Win chord (Win+E, Win+Tab, ...)
 

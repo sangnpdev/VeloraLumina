@@ -30,6 +30,7 @@ public:
     // not run. off: the keys are Windows' again.
     static void takeDesktopKeys(bool on);
     static void takeSearchKey(bool on);  // Win+S likewise
+    static void takeSearchTap(bool on);  // a lone Win tap opens the search panel
     bool active() const { return installed_; }
 
 private:

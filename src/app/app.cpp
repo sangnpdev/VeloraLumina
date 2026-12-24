@@ -621,7 +621,9 @@ void App::startTakeover() {
 
 void App::updateDesktopKeys() {
     KeyboardHook::takeDesktopKeys(desktopKeys_ && (cfg_.slideDesktopKeys || state_ == State::Open || state_ == State::Opening));
-    KeyboardHook::takeSearchKey(searchKey_ && search_.ready());  // else the key stays with Windows
+    const bool search = searchKey_ && search_.ready();  // else the keys stay with Windows
+    KeyboardHook::takeSearchKey(search);
+    KeyboardHook::takeSearchTap(search && cfg_.searchWithWinKey);
 }
 
 void App::configureSearch() {

@@ -30,7 +30,8 @@ Settings: copy config.default.json to %LOCALAPPDATA%\MissionControl\config.json 
 "integration": { "winKeyAlone": true } makes a tap of the Win key alone open the overview
 (instead of Start; Start still opens by click or Ctrl+Esc).
 "integration": { "search": true } makes Win+S open the search panel instead of Windows Search
-(files need Everything from voidtools.com, installed and running).
+(files need Everything from voidtools.com, installed and running);
+"searchWithWinKey": true opens it with a tap of the Win key alone as well.
 Nothing in Windows settings or the registry is changed; quitting the app restores everything.
 Log and crash dumps: %LOCALAPPDATA%\MissionControl\
 "@ | Set-Content -Encoding utf8 (Join-Path $stage 'QUICKSTART.txt')

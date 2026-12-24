@@ -60,6 +60,8 @@ struct AnimationConfig {
     bool slideDesktopKeys = false;
     // "integration.search": Win+S opens the search panel instead of Windows Search (ADR-021). Needs takeoverWinTab.
     bool search = false;
+    // "integration.searchWithWinKey": a lone Win tap opens the search panel too, before winKeyAlone. Needs search.
+    bool searchWithWinKey = false;
     // "integration.moveBetweenDesktops": drag a card onto a desktop in the strip (ADR-010). Only on allow-listed builds.
     bool moveBetweenDesktops = true;
     // "integration.compositionThumbnails": window previews as composition visuals (ADR-011). Only on allow-listed builds;

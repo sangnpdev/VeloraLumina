@@ -47,6 +47,7 @@ enum CtrlId {
     ID_MC_WINKEY_ALONE,
     ID_MC_SLIDE_KEYS,
     ID_MC_SEARCH,
+    ID_MC_SEARCH_WINKEY,
     ID_MC_CARD_TRAFFIC,
     ID_MC_MOVE_DESKTOPS,
     ID_MC_SAME_APP_CYCLE,
@@ -869,6 +870,9 @@ void ControlCenterWindow::rebuildScene() {
             addToggleRow(ID_MC_SEARCH, colX + pad, colW - pad * 2, cy,
                          T(L"Search with Win + S", L"Tìm kiếm bằng Win + S"),
                          T(L"Apps, files (through Everything), sums, weather; needs Take over Win + Tab", L"Ứng dụng, tệp (qua Everything), phép tính, thời tiết; cần bật Thay thế phím Win + Tab"), cfg.search);
+            addToggleRow(ID_MC_SEARCH_WINKEY, colX + pad, colW - pad * 2, cy,
+                         T(L"Single Win key opens search", L"Nhấn phím Win đơn để mở tìm kiếm"),
+                         T(L"Tap Win alone for search (Start opens via click or Ctrl+Esc)", L"Chạm phím Win để tìm kiếm (mở Start bằng chuột hoặc Ctrl+Esc)"), cfg.searchWithWinKey);
             addToggleRow(ID_MC_CARD_TRAFFIC, colX + pad, colW - pad * 2, cy,
                          T(L"Show traffic lights on overview cards", L"Hiện nút đóng/thu nhỏ trên thẻ cửa sổ"),
                          T(L"Close, minimize, and zoom controls on hovered window cards", L"Nút điều khiển nhanh khi di chuột vào thẻ trong Mission Control"), cfg.trafficLights);
@@ -2161,6 +2165,7 @@ void ControlCenterWindow::onClickControl(const Control& c, bool auxClicked) {
     case ID_MC_WINKEY_ALONE:
     case ID_MC_SLIDE_KEYS:
     case ID_MC_SEARCH:
+    case ID_MC_SEARCH_WINKEY:
     case ID_MC_CARD_TRAFFIC:
     case ID_MC_MOVE_DESKTOPS:
     case ID_MC_SAME_APP_CYCLE:
@@ -2180,9 +2185,18 @@ void ControlCenterWindow::onClickControl(const Control& c, bool auxClicked) {
         if (host_.config && host_.applyConfig) {
             AnimationConfig cfg = host_.config();
             if (c.id == ID_MC_TAKEOVER_WINTAB) cfg.takeoverWinTab = !cfg.takeoverWinTab;
-            else if (c.id == ID_MC_WINKEY_ALONE) cfg.winKeyAlone = !cfg.winKeyAlone;
+            else if (c.id == ID_MC_WINKEY_ALONE) {
+                cfg.winKeyAlone = !cfg.winKeyAlone;
+                if (cfg.winKeyAlone) cfg.searchWithWinKey = false;  // one key, one job
+            }
             else if (c.id == ID_MC_SLIDE_KEYS) cfg.slideDesktopKeys = !cfg.slideDesktopKeys;
-            else if (c.id == ID_MC_SEARCH) cfg.search = !cfg.search;
+            else if (c.id == ID_MC_SEARCH) {
+                cfg.search = !cfg.search;
+                if (!cfg.search) cfg.searchWithWinKey = false;
+            } else if (c.id == ID_MC_SEARCH_WINKEY) {
+                cfg.searchWithWinKey = !cfg.searchWithWinKey;
+                if (cfg.searchWithWinKey) { cfg.search = true; cfg.winKeyAlone = false; }
+            }
             else if (c.id == ID_MC_CARD_TRAFFIC) cfg.trafficLights = !cfg.trafficLights;
             else if (c.id == ID_MC_MOVE_DESKTOPS) cfg.moveBetweenDesktops = !cfg.moveBetweenDesktops;
             else if (c.id == ID_MC_SAME_APP_CYCLE) cfg.sameAppCycleHotkey = !cfg.sameAppCycleHotkey;

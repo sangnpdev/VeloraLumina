@@ -793,6 +793,37 @@ TEST(win_s_becomes_our_chord_and_does_not_reach_windows) {
     DestroyWindow(h);
 }
 
+// A lone Win tap does the same, and Start stays closed.
+TEST(win_tap_becomes_our_search_chord_and_keeps_start_closed) {
+    HWND h = CreateWindowExW(0, L"Static", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    if (!RegisterHotKey(h, 1, MOD_WIN | MOD_CONTROL | MOD_ALT, KeyboardHook::kSearchKey)) {
+        std::printf("  SKIPPED: VeloraLumina is running and has this chord\n");
+        DestroyWindow(h);
+        return;
+    }
+    const HWND front = GetForegroundWindow();
+    KeyboardHook hook;
+    CHECK(hook.start(true));
+    KeyboardHook::takeSearchTap(true);
+    for (const DWORD up : {DWORD(0), DWORD(KEYEVENTF_KEYUP)}) {
+        INPUT i{};
+        i.type = INPUT_KEYBOARD;
+        i.ki.wVk = VK_LWIN;
+        i.ki.dwFlags = up | KEYEVENTF_EXTENDEDKEY;
+        CHECK(SendInput(1, &i, sizeof(INPUT)) == 1);
+        Sleep(60);
+    }
+    Sleep(700);  // time for a Start menu that must not come
+    int got = 0;
+    for (MSG m; PeekMessageW(&m, h, WM_HOTKEY, WM_HOTKEY, PM_REMOVE);) ++got;
+    KeyboardHook::takeSearchTap(false);
+    hook.stop();
+    CHECK(got == 1);
+    CHECK(GetForegroundWindow() == front);
+    CHECK(GetAsyncKeyState(VK_LWIN) >= 0);  // the key-up reached Windows
+    DestroyWindow(h);
+}
+
 // ADR-021. A new file with a name nobody else has is found through Everything, and an app through the shell.
 TEST(search_finds_files_and_apps) {
     using namespace mc::search;

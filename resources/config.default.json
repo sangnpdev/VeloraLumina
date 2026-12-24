@@ -47,6 +47,7 @@
     "winKeyAlone": false,
     "slideDesktopKeys": false,
     "search": false,
+    "searchWithWinKey": false,
     "moveBetweenDesktops": true,
     "compositionThumbnails": true
   }
