@@ -10,9 +10,11 @@
 
 #include "app/autostart.h"
 #include "diagnostics/log.h"
+#include "desktop/virtual_desktop_provider.h"
 #include "effects/effects_assets.h"
 #include "effects/effects_manager.h"
 #include "effects/effects_renderer.h"
+#include "input/keyboard_hook.h"
 #include "preview/thumbnail.h"
 #include "rendering/compositor_thread.h"
 #include "test_main.h"
@@ -421,6 +423,61 @@ static bool waitFor(HWND dest, UINT msg) {
     return false;
 }
 
+// A desktop switch slides the cards as one picture: the new card is on its way in while the old one is on its way out, neither
+// is seen beyond its own monitor, and a switch back on the way returns the first card. An exit with `hold` waits for release().
+TEST(desktop_slide_stays_on_its_monitor_and_holds_the_exit) {
+    if (!thumbnailVisualsSupported()) return;  // the edge is cut on thumbnail visuals only
+    Spawned s(2);
+    WindowManager wm;
+    wm.init();
+    const auto ws = wm.enumerate(benchOnly());
+    CHECK(ws.size() == 2);
+    if (ws.size() != 2) return;
+    HWND dest = makeDest();
+    SetWindowPos(dest, HWND_TOPMOST, 100, 100, 1200, 800, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+    AnimationConfig cfg;
+    cfg.desktopDuration = 3.0;  // slow enough to look at half way
+    CompositorThread comp;
+    comp.start(dest, 1200, 800, cfg, dest);
+    CHECK(waitFor(dest, CompositorThread::kMsgReady));
+    const Rect monitor{0, 0, 600, 800}, slot{150, 200, 300, 200};  // the right half of the overlay is another monitor
+    auto card = [&](int i) { return CardTarget{ws[i].hwnd, ws[i].sourceInWindow, slot, slot, monitor, false, ws[i].title, nullptr, 1.0f, 0.0f}; };
+    comp.enter({card(0)}, {{{0, 0, 1200, 800}, L"", 0}}, {});
+    CHECK(waitFor(dest, CompositorThread::kMsgEnterDone));
+    auto at = [&](int i, int x) {
+        const COLORREF want = benchColor(_wtoi(ws[i].title.c_str() + 13));
+        HDC dc = GetDC(nullptr);
+        const COLORREF px = GetPixel(dc, 100 + x, 100 + 380);
+        ReleaseDC(nullptr, dc);
+        return std::abs(GetRValue(px) - GetRValue(want)) < 3 && std::abs(GetGValue(px) - GetGValue(want)) < 3 && std::abs(GetBValue(px) - GetBValue(want)) < 3;
+    };
+    auto seen = [&](int i, int from, int to) {
+        for (int x = from; x < to; x += 20)
+            if (at(i, x)) return true;
+        return false;
+    };
+    comp.relayout({card(1)}, 1);
+    bool both = false, beyond = false;
+    for (int k = 0; k < 60; ++k) {
+        pump(16);
+        both = both || (seen(0, 5, 600) && seen(1, 5, 600));
+        beyond = beyond || seen(0, 610, 1190) || seen(1, 610, 1190);
+    }
+    CHECK(both);
+    CHECK(!beyond);
+    comp.relayout({card(0)}, -1);
+    pump(5000);
+    CHECK(at(0, 300) && !seen(1, 5, 1190));
+    comp.exit(nullptr, false, 0, true);
+    pump(1500);
+    MSG m;
+    CHECK(!PeekMessageW(&m, dest, CompositorThread::kMsgExitDone, CompositorThread::kMsgExitDone, PM_NOREMOVE));
+    comp.release();
+    CHECK(waitFor(dest, CompositorThread::kMsgExitDone));
+    comp.stop();
+    DestroyWindow(dest);
+}
+
 // Previews are kept between opens. They must still be live and complete after whatever happened to the window meanwhile.
 TEST(kept_previews_follow_their_window) {
     Spawned s(1);
@@ -671,6 +728,36 @@ TEST(card_of_a_window_scaled_by_windows_is_complete) {
 }
 
 // Writes the real HKCU Run entry for a moment and restores whatever was there before.
+// ADR-019. The keys are injected with the hook accepting them; if it let them through, Windows would switch desktops.
+TEST(desktop_keys_go_to_the_open_overview_and_not_to_windows) {
+    constexpr UINT kMsg = WM_APP + 77;
+    HWND h = CreateWindowExW(0, L"Static", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    VirtualDesktopProvider desktops;
+    CHECK(desktops.init());
+    const auto before = desktops.read();
+    KeyboardHook hook;
+    CHECK(hook.start(true));
+    KeyboardHook::sendDesktopKeysTo(h, kMsg, 1, 2);
+    std::vector<INPUT> in;
+    for (auto [vk, up] : {std::pair{VK_CONTROL, false}, {VK_LWIN, false}, {VK_RIGHT, false}, {VK_RIGHT, true}, {VK_LEFT, false}, {VK_LEFT, true}, {VK_LWIN, true}, {VK_CONTROL, true}}) {
+        INPUT i{};
+        i.type = INPUT_KEYBOARD;
+        i.ki.wVk = WORD(vk);
+        i.ki.dwFlags = (up ? KEYEVENTF_KEYUP : 0) | (vk == VK_CONTROL ? 0 : KEYEVENTF_EXTENDEDKEY);
+        in.push_back(i);
+    }
+    CHECK(SendInput(UINT(in.size()), in.data(), sizeof(INPUT)) == in.size());
+    std::vector<WPARAM> got;
+    for (const ULONGLONG until = GetTickCount64() + 800; GetTickCount64() < until; Sleep(10))
+        for (MSG m; PeekMessageW(&m, h, kMsg, kMsg, PM_REMOVE);) got.push_back(m.wParam);
+    KeyboardHook::sendDesktopKeysTo(nullptr);
+    hook.stop();
+    CHECK(got == (std::vector<WPARAM>{2, 1}));
+    const auto after = desktops.read();
+    CHECK(before && after && before->current == after->current);
+    DestroyWindow(h);
+}
+
 TEST(autostart_enable_disable_roundtrip) {
     constexpr wchar_t kRun[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     wchar_t saved[2048];
@@ -865,15 +952,17 @@ TEST(effects_native_overlay_clickthrough_suppression_and_recovery) {
 }
 
 int main(int argc, char** argv) {
-    if (argc < 2) { std::printf("usage: integration_tests <path-to-mc_testwin.exe>\n"); return 2; }
+    if (argc < 2) { std::printf("usage: integration_tests <path-to-mc_testwin.exe> [part of a test name]\n"); return 2; }
     g_testwin.assign(argv[1], argv[1] + std::strlen(argv[1]));
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     mc::log::init();
     for (auto& c : mctest::registry()) {
+        if (argc > 2 && !std::strstr(c.name, argv[2])) continue;
         const int before = mctest::failures();
         c.fn();
         std::printf("%s %s\n", mctest::failures() == before ? "[ OK ]" : "[FAIL]", c.name);
+        std::fflush(stdout);
     }
     std::printf("%zu tests, %d failed checks\n", mctest::registry().size(), mctest::failures());
     CoUninitialize();

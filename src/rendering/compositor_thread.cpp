@@ -22,6 +22,7 @@ constexpr double kQuickLookOthers = 0.15;     // opacity of the other cards duri
 constexpr double kVanishDuration = 0.2, kVanishScale = 0.82;  // a card whose window is being closed
 constexpr double kBareOut = 0.09;             // s; the wallpaper gives way to the real windows
 constexpr double kUnderVeil = 1.0 / 255.0;    // a card under the veil before it is up: unseen, but taken in by DWM
+constexpr double kPageEps = 2.5e-4;            // of a desktop's width: half a pixel
 constexpr double kLandedDistance = 12.0;      // px left to go: the real window can return without being seen twice
 }  // namespace
 
@@ -77,13 +78,15 @@ void CompositorThread::enter(std::vector<CardTarget> cards, std::vector<Backdrop
     c.strip = std::move(strip);
     post(std::move(c));
 }
-void CompositorThread::exit(HWND selected, bool fromGesture, double veil) {
+void CompositorThread::exit(HWND selected, bool fromGesture, double veil, bool hold) {
     Command c{Cmd::Exit};
+    c.hold = hold;
     c.hwnd = selected;
     c.flag = fromGesture;
     c.veil = veil;
     post(std::move(c));
 }
+void CompositorThread::release() { post(Command{Cmd::Release}); }
 void CompositorThread::clearVeil() { post(Command{Cmd::ClearVeil}); }
 void CompositorThread::relayout(std::vector<CardTarget> cards, int slideDir, bool gentle, HWND vanish) {
     Command c{Cmd::Relayout};
@@ -293,6 +296,14 @@ bool CompositorThread::createThumb(Card& c) {
     return false;
 }
 
+double CompositorThread::slideOffset(const Card& c, double now) const { return (c.page - deskPage_.value(now)) * c.target.monitor.w; }
+
+// Critically damped, 99 % of the way after desktopTransition.duration.
+anim::SpringParams CompositorThread::slideSpring() const {
+    const double w = 6.64 / std::max(cfg_.desktopDuration, 0.01);
+    return {w * w, 1.0, 1.0, 0.0};
+}
+
 Rect CompositorThread::restRect(const Card& c) const {
     if (drag_ && c.target.hwnd == drag_) return dragRect_;
     if (zoom_ && c.target.hwnd == zoom_) return zoomRect_;
@@ -388,12 +399,25 @@ void CompositorThread::handle(Command& cmd, double now) {
         scene_.commit();
         return;
 
-    case Cmd::Strip:
+    case Cmd::Release:
+        hold_ = false;
+        return;  // the exit is still running
+
+    case Cmd::Strip: {
+        const double before = strip_.tiles.empty() ? 0.0 : scene_.stripTileX(0) + stripShift_.value(now);
+        const bool had = !strip_.tiles.empty();
         strip_ = cmd.strip;
         scene_.setStrip(strip_);
+        if (const double d = before - scene_.stripTileX(0); had && !strip_.tiles.empty() && !reduced_ && std::abs(d) > kPositionEps) {
+            // A desktop came or went: the tiles are drawn at their new places and glide there from the old ones.
+            stripRingX_.jump(stripRingX_.value(now) + stripShift_.value(now) - d);
+            stripShift_.jump(d);
+            stripShift_.springTo(0.0, now, slideSpring(), kPositionEps);
+        }
         if (reduced_) stripRingX_.jump(scene_.stripTileX(strip_.current));
         else stripRingX_.springTo(scene_.stripTileX(strip_.current), now, cfg_.hoverSpring, kPositionEps);
         break;
+    }
 
     case Cmd::Focus: {
         focus_ = cmd.hwnd;
@@ -532,10 +556,14 @@ void CompositorThread::handle(Command& cmd, double now) {
         filterMatches_.clear();
         scene_.setSearchPill({}, {}, 1.f);
         const anim::SpringParams& spring = cmd.flag ? cfg_.gestureSpring : cfg_.exitSpring;
-        for (auto& c : cards_)
-            if (c.leaving) dropCard(c);
-        std::erase_if(cards_, [](const Card& c) { return c.leaving; });  // other desktop's cards: gone at once
+        hold_ = cmd.hold;
+        if (deskPage_.settled(now)) {  // else the desktop being left goes on sliding out
+            for (auto& c : cards_)
+                if (c.leaving) dropCard(c);
+            std::erase_if(cards_, [](const Card& c) { return c.leaving; });
+        }
         for (auto& c : cards_) {
+            if (c.leaving) continue;
             const bool toReal = c.target.hwnd == selected_ || !c.target.minimized;
             if (reduced_) c.motion.easeTo(c.motion.rect(now), 0.0, now, cfg_.dimOutDuration, cfg_.dimOutEasing);
             else if (toReal) c.motion.springTo(c.target.real, 1.0, now, spring);
@@ -572,8 +600,9 @@ void CompositorThread::handle(Command& cmd, double now) {
             stripRingX_.jump(scene_.stripTileX(strip_.current));
             focus_ = nullptr;
             focusAlpha_.jump(0.0);
-            deskQ_.jump(1.0);
-            deskDir_ = 0;
+            deskPage_.jump(0.0);
+            stripShift_.jump(0.0);
+            hold_ = false;
             bareAreas_ = reduced_ ? std::vector<Rect>{} : std::move(cmd.areas);  // reduced motion: cards fade into the real windows
             scene_.setBareAreas(bareAreas_);
         }
@@ -617,31 +646,35 @@ void CompositorThread::handle(Command& cmd, double now) {
             prep_ = {(prepScene - prepBegin) * 1000.0, previewMs, labelMs, (nowSec() - prepCards) * 1000.0};  // logged after the first frame
             prepNew_ = newPreviews;
         }
-        now = nowSec();
         const int dir = entering ? 0 : cmd.slideDir;
-        if (dir != 0 && !reduced_) {
-            deskDir_ = dir;
-            deskQ_.jump(0.0);
-            deskQ_.easeTo(1.0, now, cfg_.desktopDuration, cfg_.desktopEasing);
+        const bool slide = dir != 0 && !reduced_;
+        if (slide && newPreviews > 0) {  // as for an open: DWM takes the new previews in before they have to move
+            for (auto& c : fresh)
+                if (c.thumb) c.thumb.update(c.target.overview, kUnderVeil);
+            if (scene_.commit()) scene_.waitForCommit();
         }
-        auto shifted = [](Rect r, double dx) { r.x += dx; return r; };
+        now = nowSec();
+        if (slide) deskPage_.springTo(deskPage_.target() + dir, now, slideSpring(), kPageEps);
+        const double page = deskPage_.target();
         std::vector<bool> moved(cards_.size(), false);  // explicit: a card whose thumbnail died must still be dropped
         for (std::size_t i = 0; i < cmd.cards.size(); ++i) {
             Card& c = fresh[i];
+            c.page = page;
             if (Card* old = from[i]) {
                 moved[std::size_t(old - cards_.data())] = true;
                 c.thumb = std::move(old->thumb);
                 c.motion = old->motion;  // continue from the current position and velocity
-                settle(c, now, entering || cmd.flag ? cfg_.entranceSpring : cfg_.exitSpring);
+                // On both desktops: it stays where it is while they slide past (the same spring, the other way).
+                if (old->page != page) c.motion.shiftX((old->page - page) * c.target.monitor.w, now);
+                settle(c, now, old->page != page ? slideSpring() : entering || cmd.flag ? cfg_.entranceSpring : cfg_.exitSpring);
             } else if (reduced_) {
                 c.motion = anim::VisualMotion(c.target.real.w, c.target.real.h);
                 c.motion.jump(restRect(c), 0.0);
                 settle(c, now, cfg_.entranceSpring);
             } else if (dir != 0) {
-                // Arrives with the new desktop: slides in from the side it is coming from.
+                // Arrives with the new desktop: at its place there, and the slide brings it in (slideOffset).
                 c.motion = anim::VisualMotion(c.target.real.w, c.target.real.h);
-                c.motion.jump(shifted(c.target.overview, dir * c.target.monitor.w), 1.0);
-                c.motion.easeTo(c.target.overview, 1.0, now, cfg_.desktopDuration, cfg_.desktopEasing);
+                c.motion.jump(c.target.overview, 1.0);
             } else {
                 c.motion = anim::VisualMotion(c.target.real.w, c.target.real.h);
                 if (entering && !c.target.minimized) c.motion.jump(c.target.real, 1.0);
@@ -662,12 +695,10 @@ void CompositorThread::handle(Command& cmd, double now) {
                 fresh.push_back(std::move(o));
                 continue;
             }
-            if (dir != 0 && o.thumb) {
-                // Cards of the desktop being left slide out the other way and fade, then are dropped.
-                if (!o.leaving) {
-                    o.leaving = true;
-                    o.motion.easeTo(shifted(o.motion.rect(now), reduced_ ? 0.0 : -dir * o.target.monitor.w), 0.0, now, cfg_.desktopDuration, cfg_.desktopEasing);
-                }
+            if (dir != 0 && o.thumb && (reduced_ || o.page != page)) {
+                // Cards of the desktop being left go with it; under reduced motion they fade.
+                if (reduced_ && !o.leaving) o.motion.easeTo(o.motion.rect(now), 0.0, now, cfg_.desktopDuration, cfg_.desktopEasing);
+                o.leaving = true;
                 fresh.push_back(std::move(o));
             } else {
                 dropCard(o);
@@ -676,7 +707,8 @@ void CompositorThread::handle(Command& cmd, double now) {
         cards_ = std::move(fresh);
         if (focus_ && std::none_of(cards_.begin(), cards_.end(), [&](const Card& c) { return c.target.hwnd == focus_ && !c.leaving; })) {
             focus_ = nullptr;
-            focusAlpha_.springTo(0.0, now, cfg_.hoverSpring, kAlphaEps);
+            if (slide) focusAlpha_.jump(0.0);  // its card slides away; a ring fading out in place would stay behind
+            else focusAlpha_.springTo(0.0, now, cfg_.hoverSpring, kAlphaEps);
         }
         if (entering) {
             presence_.easeTo(1.0, now, cfg_.dimInDuration, cfg_.dimInEasing);
@@ -728,19 +760,22 @@ void CompositorThread::applyFrame(double now) {
     const double began = nowSec();  // `now` is when the frame is seen, a little ahead of the wall clock
     const double t = now - start_;
     const double presence = std::clamp(presence_.value(now), 0.0, 1.0);
-    bool done = presence_.settled(now) && focusAlpha_.settled(now) && closeAlpha_.settled(now) && closeHot_.settled(now) && deskQ_.settled(now) && stripRingX_.settled(now);
+    bool done = presence_.settled(now) && focusAlpha_.settled(now) && closeAlpha_.settled(now) && closeHot_.settled(now) && deskPage_.settled(now) && stripRingX_.settled(now) &&
+                stripShift_.settled(now) && !hold_;
 
     bool landed = true;  // every card that ends as a window is nearly there
     if (drag_) done = done && dragW_.settled(now) && dragAlpha_.settled(now) && dragDx_.settled(now) && dragDy_.settled(now);
     for (auto& c : cards_) {
         if (drag_ && c.target.hwnd == drag_ && !c.leaving) placeDragged(c, now);
-        const Rect r = c.motion.rect(now);
+        const double slid = slideOffset(c, now);
+        Rect r = c.motion.rect(now);
+        r.x += slid;
         const double opacity = c.motion.opacity(now);
-        if (c.thumb && !c.thumb.update(r, opacity)) {
+        if (c.thumb && !c.thumb.update(r, opacity, slid != 0 ? c.target.monitor : Rect{})) {
             log::write("thumbnail update failed for %p, releasing", static_cast<void*>(c.target.hwnd));
             c.thumb.reset();
         }
-        double labelOpacity = opacity * presence;
+        double labelOpacity = opacity * presence * std::clamp(1.0 - 2.0 * std::abs(slid) / std::max(c.target.monitor.w, 1.0), 0.0, 1.0);
         if (c.target.hwnd == focus_ && !c.leaving) {
             lastFocusRect_ = r;
             scene_.placeFocus(r, focusAlpha_.value(now) * presence * opacity);
@@ -751,7 +786,7 @@ void CompositorThread::applyFrame(double now) {
         }
         placeLabel(c, r, labelOpacity);
         const Rect& home = c.target.real;
-        if (c.target.hwnd == selected_ || !c.target.minimized)
+        if (!c.leaving && (c.target.hwnd == selected_ || !c.target.minimized))
             landed = landed && std::abs(r.x - home.x) + std::abs(r.y - home.y) + std::abs(r.w - home.w) + std::abs(r.h - home.h) < kLandedDistance;
         done = done && c.motion.settled(now);
     }
@@ -771,17 +806,20 @@ void CompositorThread::applyFrame(double now) {
         }
     }
     for (auto& c : cards_)
-        if (c.leaving && c.motion.settled(now)) dropCard(c);
+        if (c.leaving && (c.page == deskPage_.target() ? c.motion.settled(now) : deskPage_.settled(now))) dropCard(c);
     std::erase_if(cards_, [&](const Card& c) { return c.leaving && !c.thumb && !c.label.visual; });
 
-    if (deskQ_.settled(now)) deskDir_ = 0;
+    if (deskPage_.settled(now) && deskPage_.target() != 0) {  // at rest the desktop shown is page 0 again
+        for (auto& c : cards_) c.page -= deskPage_.target();
+        deskPage_.jump(0.0);
+    }
     if (kind_ == TransitionKind::Exit && !bareAreas_.empty()) {  // the windows return, with their shadows, as the cards land on them
-        if (landed && bare_.target() > 0) bare_.easeTo(0.0, now, kBareOut, cfg_.dimOutEasing);
+        if (landed && !hold_ && bare_.target() > 0) bare_.easeTo(0.0, now, kBareOut, cfg_.dimOutEasing);
         done = done && landed && bare_.settled(now);
     }
-    scene_.placeBackdrop(presence, deskQ_.value(now), deskDir_, bare_.value(now));
+    scene_.placeBackdrop(presence, deskPage_.value(now), bare_.value(now));
     scene_.placeVeil(veil_ * (1.0 - presence));
-    scene_.placeStrip(presence, stripRingX_.value(now));
+    scene_.placeStrip(presence, stripRingX_.value(now), stripShift_.value(now));
     if (scene_.ready() && (loseDevice_.exchange(false) || !scene_.commit())) {
         rebuildScene();
         done = false;  // the new visuals are empty until the next frame

@@ -41,6 +41,7 @@ struct Options {
     std::wstring benchClass;    // restrict overview to this window class
     bool noTrim = false;        // diagnostics: keep the working set when idle
     std::wstring configPath;    // empty = %LOCALAPPDATA%\MissionControl\config.json
+    bool benchDesktops = false;   // benchmark: switch to the next desktop and back, then leave on it, in every cycle
     bool benchRearrange = false;  // benchmark: drag a card over the others in every cycle
     int benchSeconds = 0;       // >0: stop the benchmark after this many seconds (soak)
     bool noTakeover = false;    // leave Win+Tab to Windows regardless of config
@@ -104,10 +105,17 @@ private:
     void showTrayMenu(int x, int y);
     void hookWindowEvents();    // only while the overview is open
     void unhookWindowEvents();
-    void refreshWindows();      // re-enumerate; relayout if the set of windows changed
+    // Re-enumerate; relayout if the set of windows changed. slideDir != 0: another desktop slides in from that side.
+    // land: its cards arrive at the real places of their windows, not in the overview's layout.
+    void refreshWindows(int slideDir = 0, bool land = false);
+    std::vector<WindowInfo> desktopWindows() const;  // of the current desktop, or of the one being switched to
+    int shownDesktop() const { return pendingDesktop_ >= 0 ? pendingDesktop_ : desktopState_->current; }
+    void finishLanding();       // the switch is done: the real windows take over
     void warmUp();              // once the compositor is ready: what the first open would pay, done while nothing shows
     void onDesktopChanged();
-    void requestDesktop(int index);
+    // The overview shows the other desktop at once, long before the shell reports the switch. land: and leaves on it.
+    void requestDesktop(int index, bool land = false);
+    bool goToward(int index);  // straight there if possible, else one step
     void removeDesktop(int index);  // switches to it first when it is not current (the shell removes only the current one)
     int stripTileAt(double x, double y) const;  // tile (or its close button) under the point, or -1
     // App Expose: the overview with only the windows of the app (exe path) of the foreground window.
@@ -138,6 +146,7 @@ private:
     void collectBenchSamples();
     void writeBenchCsv();
     void benchDrag();
+    void benchDesktops();
 
     HWND overlay_ = nullptr;
     POINT origin_{};  // virtual-screen origin = overlay client (0,0)
@@ -193,13 +202,15 @@ private:
     ULONGLONG benchStart_ = 0;
     VirtualDesktopProvider desktops_;
     std::optional<DesktopState> desktopState_;
-    int pendingDesktop_ = -1;      // target of a multi-step switch, -1 = none
-    bool exitAfterSwitch_ = false; // a desktop tile was clicked: leave the overview once the switch is done
+    int pendingDesktop_ = -1;      // switching to it, not there yet; -1 = none
+    bool jumping_ = false;         // the switch under way is a jump, not a shortcut
+    bool jumpBroken_ = false;      // a jump was not reported: shortcuts only until the app restarts
+    ULONGLONG shellSlideUntil_ = 0;  // the shell's own switch animation, which carries the overview with it
+    bool exitAfterSwitch_ = false; // leave the overview (Closing: let it finish) once the switch is done
+    HWND landing_ = nullptr;       // window to activate then
     DesktopId removeId_;           // desktop to remove once it is current; null = none
     DesktopId returnId_;           // desktop to go back to after that removal
     int stripHot_ = -1;            // strip tile under the mouse (shows its close button)
-    int slideDir_ = 0;             // direction of the last desktop switch
-    ULONGLONG slideUntil_ = 0;     // window changes before this tick slide with the switch
 
     AnimationConfig cfg_;
     bool configExisted_ = false;

@@ -70,10 +70,13 @@ public:
     // fromGesture: continue a scrub with the gesture spring instead of the exit spring.
     // veil: the Focus Dimmer comes back behind `selected` at this opacity; the last frame shows it, and the overview stays
     // up with it until clearVeil() (the dimmer must be up first, or the screen would brighten for a moment).
-    void exit(HWND selected, bool fromGesture = false, double veil = 0);
+    // hold: the shell is still switching desktops. The overview ends as always, but its last picture (the cards on
+    // their windows, the bare wallpaper) stays until release().
+    void exit(HWND selected, bool fromGesture = false, double veil = 0, bool hold = false);
+    void release();
     void clearVeil();  // after the overlay was hidden: veil off, kept thumbnails hidden
-    // slideDir != 0: a desktop switch. Cards that left slide out toward -slideDir and fade; new cards
-    // slide in from +slideDir, the backdrop crossfades with parallax (desktopTransition config).
+    // slideDir != 0: a desktop switch. The cards that left and the new ones slide toward -slideDir as one picture, the
+    // backdrop crossfades with parallax (desktopTransition config). Another switch on the way continues from there.
     // gentle: cards making room for a dragged one; slower than the reaction to a closed window.
     // vanish: the card of this window, no longer in `cards`, shrinks and fades instead of disappearing.
     void relayout(std::vector<CardTarget> cards, int slideDir = 0, bool gentle = false, HWND vanish = nullptr);
@@ -97,7 +100,7 @@ public:
     void simulateDeviceLoss() { loseDevice_ = true; }  // tests only: the next frame acts as if the GPU device was removed
 
 private:
-    enum class Cmd { Prepare, Warm, Enter, Exit, Relayout, Strip, Focus, QuickLook, Filter, Drag, TrafficHot, CardClose, Scrub, CancelScrub, ClearVeil };
+    enum class Cmd { Prepare, Warm, Enter, Exit, Relayout, Strip, Focus, QuickLook, Filter, Drag, TrafficHot, CardClose, Scrub, CancelScrub, ClearVeil, Release };
     struct Command {
         Cmd cmd;
         double postedAt = 0;
@@ -116,13 +119,15 @@ private:
         Rect rect;            // QuickLook, Drag; CardClose (p: dpi scale, flag: mouse on the button)
         HWND veilHwnd = nullptr;  // Enter
         double veil = 0;          // Enter, Exit
+        bool hold = false;        // Exit
     };
     struct Card {
         CardTarget target;
         Thumbnail thumb;
         anim::VisualMotion motion;
         SceneRenderer::Label label;
-        bool leaving = false;  // sliding out after a desktop switch; dropped once settled
+        bool leaving = false;  // its desktop or window is gone from the overview; dropped once out of sight
+        double page = 0;       // the desktop it is on, on the scale of deskPage_
     };
 
     void post(Command c);
@@ -135,6 +140,8 @@ private:
     double restOpacity(const Card& c) const;
     Rect exitRect(const Card& c) const;  // where a gesture takes it at p = 1
     double measureExit(double now) const;
+    double slideOffset(const Card& c, double now) const;  // px: how far its desktop is from the one shown
+    anim::SpringParams slideSpring() const;
     void settle(Card& c, double now, const anim::SpringParams& spring);  // to its rest state; only fades under reduced motion
     void raiseCard(HWND hwnd, double now);
     bool createThumb(Card& c);
@@ -189,9 +196,9 @@ private:
     Rect closeRect_;
     float closeDpi_ = 1.f;
     anim::AnimatedValue focusAlpha_;  // focus ring + shadow
-    anim::AnimatedValue deskQ_{1.0};  // desktop slide progress, 0 -> 1
-    int deskDir_ = 0;
-    anim::AnimatedValue stripRingX_;
+    anim::AnimatedValue deskPage_;    // the desktop shown, counted in desktops from the last rest; moves everything of a slide
+    bool hold_ = false;               // exit(): not finished before release()
+    anim::AnimatedValue stripRingX_, stripShift_;
     StripContent strip_;
     std::vector<BackdropSpec> backdrops_;  // to rebuild the scene with
     struct ParkedLabel { HWND hwnd; SceneRenderer::Label label; };

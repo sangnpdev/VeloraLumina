@@ -57,6 +57,9 @@ public:
         opacity_.easeTo(opacity, now, duration, bez, delay);
     }
 
+    // Moves the picture by dx now, keeping its velocity (its frame of reference moved the other way).
+    void shiftX(double dx, double now) { cx_.jump(cx_.value(now) + dx, cx_.velocity(now)); }
+
     Rect rect(double now) const {
         const double s = scale_.value(now), w = baseW_ * s, h = baseH_ * s;
         return {cx_.value(now) - w * 0.5, cy_.value(now) - h * 0.5, w, h};

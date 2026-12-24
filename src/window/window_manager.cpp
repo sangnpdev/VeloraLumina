@@ -28,9 +28,9 @@ void WindowManager::init() {
     if (!log::check(hr, "CoCreateInstance(VirtualDesktopManager)")) vdm_.Reset();
 }
 
-std::vector<WindowInfo> WindowManager::enumerate(const WindowFilterRules& rules) const {
-    struct Ctx { const WindowManager* self; const WindowFilterRules* rules; std::vector<WindowInfo> out; DWORD pid; };
-    Ctx ctx{this, &rules, {}, GetCurrentProcessId()};
+std::vector<WindowInfo> WindowManager::enumerate(const WindowFilterRules& rules, const GUID* desktop) const {
+    struct Ctx { const WindowManager* self; const WindowFilterRules* rules; const GUID* desktop; std::vector<WindowInfo> out; DWORD pid; };
+    Ctx ctx{this, &rules, desktop, {}, GetCurrentProcessId()};
 
     EnumWindows([](HWND hwnd, LPARAM lp) -> BOOL {
         auto& c = *reinterpret_cast<Ctx*>(lp);
@@ -48,7 +48,12 @@ std::vector<WindowInfo> WindowManager::enumerate(const WindowFilterRules& rules)
         DWORD pid = 0;
         GetWindowThreadProcessId(hwnd, &pid);
         f.ownProcess = pid == c.pid;
-        if (c.self->vdm_ && !f.cloaked && !f.ownProcess) {  // a call into Explorer; those two are filtered out anyway
+        if (c.desktop) {
+            // The shell cloaks the windows of the other desktops; that alone does not hide a window here.
+            GUID on{};
+            f.cloaked = (cloaked & ~DWORD(DWM_CLOAKED_SHELL)) != 0;
+            f.onCurrentDesktop = c.self->vdm_ && !f.cloaked && !f.ownProcess && SUCCEEDED(c.self->vdm_->GetWindowDesktopId(hwnd, &on)) && on == *c.desktop;
+        } else if (c.self->vdm_ && !f.cloaked && !f.ownProcess) {  // a call into Explorer; those two are filtered out anyway
             BOOL on = TRUE;
             // Failure (e.g. window closing) keeps the window: hiding a real window is worse than showing an extra one.
             if (SUCCEEDED(c.self->vdm_->IsWindowOnCurrentVirtualDesktop(hwnd, &on))) f.onCurrentDesktop = on != FALSE;

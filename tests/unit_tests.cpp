@@ -1057,6 +1057,19 @@ TEST(parallax_offset) {
 }
 
 // ---------- VisualMotion (scale + translation + opacity, shared transition) ----------
+TEST(visual_motion_shift_keeps_the_velocity) {
+    VisualMotion m(400, 300);
+    m.jump({0, 0, 400, 300}, 1.0);
+    m.springTo({1000, 0, 400, 300}, 1.0, 0.0, {200.0, 1.0, 1.0, 0.0});
+    const Rect at = m.rect(0.1);
+    const double step = m.rect(0.101).x - at.x;
+    m.shiftX(-500.0, 0.1);
+    CHECK_NEAR(m.rect(0.1).x, at.x - 500.0, 1e-9);
+    m.springTo({500, 0, 400, 300}, 1.0, 0.1, {200.0, 1.0, 1.0, 0.0});
+    CHECK_NEAR(m.rect(0.101).x - m.rect(0.1).x, step, 0.01);  // the same motion, 500 px to the left
+    CHECK_NEAR(m.rect(5.0).x, 500.0, 0.3);
+}
+
 TEST(visual_motion_keeps_aspect_and_lands) {
     VisualMotion m(800, 600);
     m.jump({100, 100, 800, 600}, 1.0);
@@ -1384,6 +1397,23 @@ TEST(wintab_detector) {
     CHECK(d.onKey({Tab, true}) == A::Pass);
     CHECK(d.onKey({LAlt, false}) == A::Pass);
     CHECK(d.onKey({A_, true}) == A::Pass);  // other keys untouched
+
+    // Ctrl+Win+Left/Right: the overview's while it is open, once per press; Windows' otherwise.
+    constexpr std::uint32_t Left = 0x25, Right = 0x27;
+    WinTabDetector k;
+    k.onKey({LCtrl, true}, true);
+    CHECK(k.onKey({Right, true}, true) == A::Pass);  // no Win: Ctrl+Right
+    CHECK(k.onKey({Right, false}, true) == A::Pass);
+    k.onKey({LWin, true}, true);
+    CHECK(k.onKey({Right, true}, true) == A::DesktopNext);
+    CHECK(k.onKey({Right, true}, true) == A::Swallow);
+    CHECK(k.onKey({Right, false}, false) == A::Swallow);  // closed in between: still no lone key-up
+    CHECK(k.onKey({Right, true}, false) == A::Pass);
+    CHECK(k.onKey({Right, false}, false) == A::Pass);
+    CHECK(k.onKey({Left, true}, true) == A::DesktopPrev);
+    CHECK(k.onKey({Left, false}, true) == A::Swallow);
+    k.onKey({LCtrl, false}, true);
+    CHECK(k.onKey({Left, true}, true) == A::Pass);  // Win+Left snaps
 
     // Synthetic input is ignored by default (no loops with our own injected keys).
     WinTabDetector real;

@@ -4,6 +4,7 @@
 
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "diagnostics/log.h"
@@ -77,6 +78,7 @@ bool sendChord(std::initializer_list<WORD> requested, WORD key) {
 }  // namespace
 
 VirtualDesktopProvider::~VirtualDesktopProvider() {
+    if (helper_) DestroyWindow(helper_);
     if (key_) RegCloseKey(key_);
     if (event_) CloseHandle(event_);
 }
@@ -148,6 +150,29 @@ std::optional<DesktopState> VirtualDesktopProvider::read() const {
         s.current = s.indexOf(id);
     }
     return s;
+}
+
+bool VirtualDesktopProvider::jump(const DesktopId& target, HWND foreground) {
+    endJump();
+    if (target.isNull() || !IsWindowVisible(foreground)) return false;
+    // Opened without the right to the foreground (hot corner)? The click that asks for the switch gives it.
+    if (GetForegroundWindow() != foreground && !SetForegroundWindow(foreground)) return false;
+    if (!vdm_ && !log::check(CoCreateInstance(CLSID_VirtualDesktopManager, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&vdm_)), "CoCreateInstance(VirtualDesktopManager)")) return false;
+    // Invisible (layered, alpha 0), but shown: the shell only tracks shown windows. Not a tool window: those have no desktop.
+    helper_ = CreateWindowExW(WS_EX_LAYERED, L"Static", L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!helper_) { log::lastError("CreateWindow(desktop helper)"); return false; }
+    giveBack_ = foreground;
+    SetLayeredWindowAttributes(helper_, 0, 0, LWA_ALPHA);
+    ShowWindow(helper_, SW_SHOWNOACTIVATE);
+    if (log::check(vdm_->MoveWindowToDesktop(helper_, toGuid(target)), "MoveWindowToDesktop(helper)") && SetForegroundWindow(helper_)) return true;
+    endJump();
+    return false;
+}
+
+void VirtualDesktopProvider::endJump() {
+    if (!helper_) return;
+    if (GetForegroundWindow() == helper_) SetForegroundWindow(giveBack_);  // before it goes, or Windows picks some window
+    DestroyWindow(std::exchange(helper_, nullptr));
 }
 
 bool VirtualDesktopProvider::step(int direction) const {

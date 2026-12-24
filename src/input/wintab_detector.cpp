@@ -7,9 +7,10 @@ namespace {
 constexpr std::uint32_t kTab = 0x09, kLWin = 0x5B, kRWin = 0x5C;
 constexpr std::uint32_t kCtrl = 0x11, kLCtrl = 0xA2, kRCtrl = 0xA3;
 constexpr std::uint32_t kAlt = 0x12, kLAlt = 0xA4, kRAlt = 0xA5;
+constexpr std::uint32_t kLeft = 0x25, kRight = 0x27;
 }  // namespace
 
-WinTabDetector::Action WinTabDetector::onKey(const KeyEvent& e) {
+WinTabDetector::Action WinTabDetector::onKey(const KeyEvent& e, bool desktopKeys) {
     if (e.injected && !acceptInjected_) return Action::Pass;
 
     if (e.vk == kLWin || e.vk == kRWin) {
@@ -28,6 +29,14 @@ WinTabDetector::Action WinTabDetector::onKey(const KeyEvent& e) {
     switch (e.vk) {
     case kCtrl: case kLCtrl: case kRCtrl: ctrl_ = e.down; return Action::Pass;
     case kAlt: case kLAlt: case kRAlt: alt_ = e.down; return Action::Pass;
+    case kLeft: case kRight:
+        if (arrowSwallowed_ == e.vk) {  // held, or let go
+            if (!e.down) arrowSwallowed_ = 0;
+            return Action::Swallow;
+        }
+        if (!e.down || !desktopKeys || !ctrl_ || alt_ || !(lwin_ || rwin_)) return Action::Pass;
+        arrowSwallowed_ = e.vk;
+        return e.vk == kLeft ? Action::DesktopPrev : Action::DesktopNext;
     case kTab: break;
     default: return Action::Pass;
     }

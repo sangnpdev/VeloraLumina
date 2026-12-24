@@ -97,14 +97,15 @@ public:
     void setSearchPill(const std::wstring& text, const Rect& monitor, float dpiScale);
 
     // Per-frame properties.
-    // transition: 0..1 of a desktop slide. bare: opacity of the wallpaper that hides the windows in the bare areas.
-    void placeBackdrop(double presence, double transition, int direction, double bare);
+    // page: which desktop is shown, counted in desktops; between two whole numbers their pictures drift and cross-fade.
+    // bare: opacity of the wallpaper that hides the windows in the bare areas.
+    void placeBackdrop(double presence, double page, double bare);
     // `rest`: where the card is going to stay. The label lands on whole pixels there (sharp text) and moves in sub-pixels.
     void placeLabel(Label& label, const Rect& cardRect, const Rect& rest, double opacity, float gap);
     void placeFocus(const Rect& cardRect, double opacity);
     void placeTraffic(double opacity);
     void placeCardClose(const Rect& r, double presence, double hot);  // both 0..1; hot = the mouse is on it
-    void placeStrip(double presence, double ringX);
+    void placeStrip(double presence, double ringX, double shiftX);  // shiftX: the whole strip, while its tiles make room
     double stripTileX(int index) const;  // ring x for tile `index` (overlay coordinates)
     bool commit();                       // false = device lost; call init() again
     bool frameStatistics(DCOMPOSITION_FRAME_STATISTICS& s) const { return device_ && SUCCEEDED(device_->GetFrameStatistics(&s)); }

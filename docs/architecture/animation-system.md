@@ -328,8 +328,12 @@ rồi `settle` bằng spring). Card mới mọc từ slot thu nhỏ. Card biến
 
 ### 7.4 Chuyển desktop
 
-- Card của desktop đang rời trượt ra phía `−dir` một bề rộng màn hình và mờ; card mới trượt vào từ `+dir`. Cả hai dùng
-  `easeTo(desktopDuration = 0.45 s, emphasized)`.
+- Trượt ngay khi có yêu cầu, không chờ shell báo (ADR-019). Card và backdrop theo **một** giá trị `deskPage_`, tính bằng số
+  desktop: lò xo tới hạn, đi được 99 % sau `desktopDuration = 0.45 s`. Đổi hướng giữa chừng giữ nguyên vị trí và vận tốc.
+- Card bị cắt ở mép màn hình của nó, không mờ đi. Preview mới được tạo xong rồi đồng hồ mới chạy.
+- Click vào tile: card của desktop đích trượt thẳng tới vị trí thật của cửa sổ trong lúc overview đóng; hình cuối được giữ
+  tới khi shell báo đã chuyển.
+- Lần chuyển không do app gây ra (tạo/xóa desktop, phím tắt của Windows): app không trượt, vì shell đã kéo cả màn hình.
 - Backdrop crossfade với parallax: cái cũ trôi `−dir·overscan·q`, cái mới trôi vào từ `+dir` và mờ dần lên. **Cái cũ giữ mờ
   đục** để cửa sổ thật không lộ ra giữa chừng.
 - Vòng chọn trên strip spring tới tile mới (`hoverSpring`).
@@ -431,7 +435,7 @@ chối toàn bộ.
 | | `dim.inDuration` / `inEasing` | 0.28 s / `emphasized` |
 | | `dim.outDuration` / `outEasing` | 0.22 s / `easeInOut` |
 | Hover | `hover.scale` / `hover.spring` | 1.03 / k = 420, ζ = 0.8 |
-| Chuyển desktop | `desktopTransition.duration` / `easing` / `parallax` | 0.45 s / `emphasized` / 0.25 |
+| Chuyển desktop | `desktopTransition.duration` / `easing` (chỉ khi giảm chuyển động) / `parallax` | 0.45 s / `emphasized` / 0.25 |
 | Cử chỉ | `gesture.rubberBand` / `projection` / `spring` | 0.15 / 0.15 s / k = 300, ζ = 0.9 |
 | Blur | `blur.enabled` / `intensity` | false / 0 |
 | Focus Dimmer | `focusDimmer.opacity` | 0.28 (0.05–0.75) |

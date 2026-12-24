@@ -89,6 +89,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         }
         else if (a == L"--bench" && i + 1 < argc) opt.benchCycles = _wtoi(argv[++i]);
         else if (a == L"--bench-rearrange") opt.benchRearrange = true;
+        else if (a == L"--bench-desktops") opt.benchDesktops = true;
         else if (a == L"--bench-delay" && i + 1 < argc) opt.benchDelayMs = _wtoi(argv[++i]);  // first open after startup settled
         else if (a == L"--bench-chrome") mc::frame_pacer::setMeasure(true);  // logs shown frames of menu, dots and effects
         else if (a == L"--csv" && i + 1 < argc) opt.benchCsv = argv[++i];

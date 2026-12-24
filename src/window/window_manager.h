@@ -29,8 +29,8 @@ public:
     // Requires COM initialized on the calling thread. Virtual-desktop filtering is skipped if unavailable.
     void init();
 
-    // Top-to-bottom Z-order.
-    std::vector<WindowInfo> enumerate(const WindowFilterRules& rules) const;
+    // Top-to-bottom Z-order. `desktop`: the windows of that virtual desktop, whether it is the current one or not.
+    std::vector<WindowInfo> enumerate(const WindowFilterRules& rules, const GUID* desktop = nullptr) const;
 
     // Restores a minimized window and brings it to the foreground. Logs on failure.
     static bool activate(HWND hwnd);

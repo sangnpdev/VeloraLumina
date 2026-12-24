@@ -114,6 +114,25 @@ TEST(desktop_create_switch_move_remove) {
     pump(300);
     std::printf("  after switching home: tool window cloaked=%lu\n", cloakedOf(tool));
     CHECK(cloakedOf(tool) == 0);
+
+    // The way the overview switches (ADR-019), there and back. A hotkey gives this process the right to the foreground.
+    RegisterHotKey(tool, 1, 0, VK_F24);
+    INPUT key[2]{};
+    for (INPUT& i : key) { i.type = INPUT_KEYBOARD; i.ki.wVk = VK_F24; }
+    key[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(2, key, sizeof(INPUT));
+    pump(100);
+    for (const DesktopId& to : {created, home}) {
+        CHECK(p.jump(to, tool));
+        const int jms = waitFor(p, [&](const DesktopState& st) { return st.current >= 0 && st.desktops[st.current].id == to; });
+        p.endJump();
+        std::printf("  jump took %d ms\n", jms);
+        CHECK(jms >= 0);
+        CHECK(GetForegroundWindow() == tool);
+        pump(300);
+        const auto now = p.read();  // giving the foreground back did not switch again
+        CHECK(now && now->current >= 0 && now->desktops[now->current].id == to);
+    }
     DestroyWindow(tool);
 
     // Remove only the desktop this test created: switch to it, verify identity, Ctrl+Win+F4.

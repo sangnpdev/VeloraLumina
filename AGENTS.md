@@ -48,6 +48,8 @@ Read `docs/architecture/system-design.md` and `docs/decisions/` before changing 
 - **Keep previews between opens, and never fade a whole layer** (ADR-013). Creating a thumbnail visual costs DWM frames, and so does
   opacity on a visual with large children: set it on the pictures.
 - **Send `WM_CLOSE` only after the card has faded** (ADR-014): a destroyed window has no picture, and its card would flash.
+- **Switch desktops from the overview with `VirtualDesktopProvider::jump`** (ADR-019). The Ctrl+Win+Arrow shortcut makes the shell
+  slide the whole screen, our topmost overlay included; do not add a slide of ours on top of it.
 - Retarget animations with `AnimatedValue::springTo` / `VisualMotion::springTo` from the current
   state. Never restart a card from a stored start rect: that drops velocity and causes a jolt.
 - Integration tests must pump messages while waiting (`pump()`), and must wait for the product's

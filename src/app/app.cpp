@@ -10,6 +10,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cstdio>
 #include <map>
@@ -53,11 +54,14 @@ std::wstring exePathOfWindow(HWND h) {
     for (auto& c : path) c = wchar_t(towlower(c));
     return path;
 }
-constexpr UINT_PTR kTimerBenchOpen = 1, kTimerBenchClose = 2, kTimerRefresh = 3, kTimerScrubEnd = 4, kTimerSwipeLock = 5, kTimerExitSwitch = 6, kTimerMove = 7, kTimerPlace = 8, kTimerClose = 9, kTimerCloseCheck = 10, kTimerTileVerify = 11;
+constexpr UINT_PTR kTimerBenchOpen = 1, kTimerBenchClose = 2, kTimerRefresh = 3, kTimerScrubEnd = 4, kTimerSwipeLock = 5, kTimerExitSwitch = 6, kTimerMove = 7, kTimerPlace = 8, kTimerClose = 9, kTimerCloseCheck = 10, kTimerTileVerify = 11, kTimerSwitch = 12;
 // A destroyed window has no picture any more, so WM_CLOSE waits for the card to fade (the compositor takes 200 ms).
 constexpr UINT kCloseDelayMs = 210, kCloseCheckMs = 2000, kStayOnTopMs = 1000;
 constexpr UINT kPlaceDelayMs = 70;  // over a place before the cards make room
 constexpr UINT kNewDesktopTimeoutMs = 4000;  // creating a desktop, or coming back from it
+constexpr UINT kJumpTimeoutMs = 700;     // the shell reports a jump within 60 ms (measured)
+constexpr UINT kSwitchTimeoutMs = 1500;  // per desktop: a shortcut is reported after 320 to 580 ms (measured)
+constexpr UINT kShellSlideMs = 360;      // after that report its own animation runs for 300 to 340 ms (measured)
 constexpr UINT kMoveTimeoutMs = 1000;   // Explorer does not answer: give up on the move
 constexpr double kScrubTravel = 600.0;  // wheel units for a full scrub (5 mouse-wheel notches)
 constexpr int kSwipeThreshold = 240;    // horizontal wheel units for one desktop step
@@ -186,12 +190,18 @@ void App::onDesktopChanged() {
     if (!switched) return;  // e.g. a rename, or a desktop added elsewhere
     log::write("desktop: now %d of %zu", s->current, s->desktops.size());
 
-    // Continue a multi-step switch one press at a time, after each confirmed change.
-    if (pendingDesktop_ >= 0) {
+    const bool jumped = std::exchange(jumping_, false);
+    desktops_.endJump();
+    shellSlideUntil_ = jumped ? 0 : GetTickCount64() + kShellSlideMs;
+    // Continue a switch that is not where it should be, after each confirmed change.
+    const bool requested = pendingDesktop_ >= 0;
+    if (requested) {
         const int steps = switchSteps(s->current, std::min(pendingDesktop_, int(s->desktops.size()) - 1));
-        if (steps == 0 || !desktops_.step(steps > 0 ? 1 : -1)) pendingDesktop_ = -1;
-        // Let the new desktop slide in first: its windows uncloak only after the switch.
-        if (steps == 0 && exitAfterSwitch_) SetTimer(overlay_, kTimerExitSwitch, UINT(cfg_.desktopDuration * 1000.0) + 50, nullptr);
+        if (steps == 0 || !goToward(pendingDesktop_)) {
+            pendingDesktop_ = -1;
+            KillTimer(overlay_, kTimerSwitch);
+            if (exitAfterSwitch_) SetTimer(overlay_, kTimerExitSwitch, jumped ? 1 : kShellSlideMs, nullptr);
+        }
     }
     // Remove a desktop that was not current: reached it -> Ctrl+Win+F4 (only after checking its id);
     // removed -> back to the desktop the user was on.
@@ -210,11 +220,10 @@ void App::onDesktopChanged() {
         return;
     }
     if (state_ == State::Open || state_ == State::Opening) {
-        const int afterIdx = s->current;
-        const int beforeIdx = s->indexOf(beforeId);  // -1 if the old desktop was removed
-        slideDir_ = beforeIdx < 0 ? 1 : (afterIdx > beforeIdx ? 1 : -1);
-        slideUntil_ = GetTickCount64() + ULONGLONG(cfg_.desktopDuration * 1000.0) + 400;  // windows uncloak during this window
+        // A switch of ours is on screen already; this only corrects the windows if they turned out to be others. For any
+        // other switch the shell slides the whole screen, the overview included: a slide of ours would double it.
         refreshWindows();
+        if (!requested) previous_ = topWindow();  // the window of the desktop just left would switch back to it
     }
     // Notify Velora Effects of verified virtual desktop change for strict desktop isolation & E41 veil.
     if (s->current >= 0 && s->current < int(s->desktops.size())) {
@@ -228,15 +237,37 @@ void App::onDesktopChanged() {
     }
 }
 
-void App::requestDesktop(int index) {
+bool App::goToward(int index) {
+    const int steps = switchSteps(desktopState_->current, std::min(index, int(desktopState_->desktops.size()) - 1));
+    if (steps == 0) return false;
+    jumping_ = !jumpBroken_ && desktops_.jump(desktopState_->desktops[desktopState_->current + steps].id, overlay_);
+    if (!jumping_ && !desktops_.step(steps > 0 ? 1 : -1)) return false;
+    SetTimer(overlay_, kTimerSwitch, jumping_ ? kJumpTimeoutMs : kSwitchTimeoutMs, nullptr);
+    return true;
+}
+
+void App::requestDesktop(int index, bool land) {
     removeId_ = returnId_ = {};  // any other switch cancels a pending removal
     exitAfterSwitch_ = false;
     if (!desktopState_ || desktopState_->current < 0) return;
     index = std::clamp(index, 0, int(desktopState_->desktops.size()) - 1);
-    const int steps = switchSteps(desktopState_->current, index);
-    if (steps == 0) return;
+    const int from = shownDesktop();
+    if (index == from) return;
+    // A switch on its way is not repeated: onDesktopChanged goes on from where it ends, back too.
+    if (pendingDesktop_ < 0 && !goToward(index)) return;
     pendingDesktop_ = index;
-    if (!desktops_.step(steps > 0 ? 1 : -1)) pendingDesktop_ = -1;
+    if (newDesktop_ != NewDesktop::None || (state_ != State::Open && state_ != State::Opening)) return;
+    comp_.setStrip(stripContent());
+    refreshWindows(index > from ? 1 : -1, land);
+    if (land) close(topWindow(), "desktop");
+}
+
+void App::finishLanding() {
+    exitAfterSwitch_ = false;
+    pendingDesktop_ = -1;
+    const HWND h = std::exchange(landing_, nullptr);
+    if (h && !IsIconic(h)) WindowManager::activate(h);
+    comp_.release();
 }
 
 void App::removeDesktop(int index) {
@@ -301,27 +332,41 @@ void App::settleCloses(bool all) {
     });
 }
 
-void App::refreshWindows() {
+std::vector<WindowInfo> App::desktopWindows() const {
+    if (pendingDesktop_ < 0 || newDesktop_ != NewDesktop::None || pendingDesktop_ >= int(desktopState_->desktops.size())) return wm_.enumerate(rules_);
+    const GUID id = std::bit_cast<GUID>(desktopState_->desktops[pendingDesktop_].id.bytes);
+    return wm_.enumerate(rules_, &id);
+}
+
+void App::refreshWindows(int slideDir, bool land) {
     KillTimer(overlay_, kTimerRefresh);
     if ((state_ != State::Open && state_ != State::Opening) || newDesktop_ != NewDesktop::None) return;
-    auto fresh = wm_.enumerate(rules_);
+    auto fresh = desktopWindows();
     applyAppFilter(fresh);
     settleCloses(false);
-    std::erase_if(fresh, [&](const WindowInfo& w) { return dismissed_.contains(w.hwnd) || closing_.contains(w.hwnd); });
+    std::erase_if(fresh, [&](const WindowInfo& w) { return dismissed_.contains(w.hwnd) || closing_.contains(w.hwnd) || (land && w.minimized); });
     auto sameSet = [&] {
         if (fresh.size() != windows_.size()) return false;
         for (auto& w : fresh)
             if (std::none_of(windows_.begin(), windows_.end(), [&](const WindowInfo& o) { return o.hwnd == w.hwnd; })) return false;
         return true;
     };
-    if (sameSet()) return;
+    if (!slideDir && sameSet()) return;
     quickLook(nullptr);
     windows_ = std::move(fresh);
+    if (slideDir) previous_ = topWindow();  // the window of the desktop just left would switch back to it
     if (previous_ && !IsWindow(previous_)) previous_ = nullptr;
     if (focus_ && std::none_of(windows_.begin(), windows_.end(), [&](const WindowInfo& w) { return w.hwnd == focus_; })) focus_ = nullptr;
-    const int dir = GetTickCount64() < slideUntil_ ? slideDir_ : 0;
-    log::write("windows changed while open: %zu now, slide %d", windows_.size(), dir);
-    comp_.relayout(plan(), dir);
+    log::write("windows changed while open: %zu now, slide %d%s", windows_.size(), slideDir, land ? ", landing" : "");
+    if (land) {
+        slots_.clear();
+        for (const auto& w : windows_) slots_.push_back(toOverlay(w.bounds));
+        auto there = cards();
+        for (auto& c : there) c.labelHeight = 0;
+        comp_.relayout(std::move(there), slideDir);
+        return;
+    }
+    comp_.relayout(plan(), slideDir);
     if (drag_) {
         beginRearrange();  // the old slots are gone; a vanished window ends the drag
         if (arrange_.members.empty()) endDrag(false);
@@ -713,7 +758,7 @@ StripContent App::stripContent() {
     s.closes = stripLayout_.closes;
     s.hot = stripHot_ < int(s.closes.size()) ? stripHot_ : -1;
     s.drop = dropTile_;
-    s.current = desktopState_->current;
+    s.current = shownDesktop();
     s.dpiScale = d;
     for (int i = 0; i < int(desktopState_->desktops.size()); ++i) s.names.push_back(desktopState_->displayName(i));
     return s;
@@ -1114,7 +1159,7 @@ void App::open(bool keepSlots) {
     if (state_ == State::Open || state_ == State::Opening) return;
     const auto t0 = std::chrono::steady_clock::now();
     if (state_ == State::Idle) previous_ = GetForegroundWindow();
-    windows_ = wm_.enumerate(rules_);
+    windows_ = desktopWindows();
     applyAppFilter(windows_);
     log::write("open: %zu windows", windows_.size());
     for (auto& w : windows_) {
@@ -1165,6 +1210,7 @@ void App::open(bool keepSlots) {
     const auto tEnter = std::chrono::steady_clock::now();
     state_ = State::Opening;
     hookWindowEvents();
+    KeyboardHook::sendDesktopKeysTo(overlay_, kMsgDesktopCommand, kDesktopPrev, kDesktopNext);
     using ms = std::chrono::duration<double, std::milli>;
     log::write("open: UI thread %.1f ms (windows %.1f, strip %.1f, layout %.1f, others %.1f, show %.1f, send %.1f, hooks %.1f)",
                ms(std::chrono::steady_clock::now() - t0).count(), ms(tEnum - t0).count(), ms(tStrip - tEnum).count(), ms(tPlan - tStrip).count(),
@@ -1183,19 +1229,25 @@ void App::close(HWND selected, const char* reason, bool fromGesture) {
         finishNewDesktop();
     }
     quickLook_ = nullptr;
-    exitAfterSwitch_ = false;
-    KillTimer(overlay_, kTimerExitSwitch);
+    // While the shell is still switching desktops, the overview ends as always but keeps covering that until it is done.
+    const ULONGLONG tick = GetTickCount64();
+    const bool landing = veilable_ && newDesktop_ == NewDesktop::None && (pendingDesktop_ >= 0 || tick < shellSlideUntil_);
+    exitAfterSwitch_ = landing;
+    landing_ = landing ? selected : nullptr;
+    if (!landing) KillTimer(overlay_, kTimerExitSwitch);
+    else if (pendingDesktop_ < 0) SetTimer(overlay_, kTimerExitSwitch, UINT(shellSlideUntil_ - tick), nullptr);
     cardClose_ = {};
     cardCloseOver_ = false;
     comp_.cardClose({}, 1.f, false);
-    pendingDesktop_ = -1;
+    if (!landing) pendingDesktop_ = -1;
     removeId_ = returnId_ = {};
     scrubbing_ = false;
     KillTimer(overlay_, kTimerScrubEnd);
     unhookWindowEvents();
+    KeyboardHook::sendDesktopKeysTo(nullptr);
     // Activate now so the real window is already on top (under the overlay) when the animation lands.
     // Minimized windows are restored at the end instead, to avoid the system restore animation mid-flight.
-    if (selected && !IsIconic(selected)) WindowManager::activate(selected);
+    if (!landing && selected && !IsIconic(selected)) WindowManager::activate(selected);
     double veil = 0;
     if (veilable_ && focusDimmer_.wouldDim(selected)) {
         // The overview darkens toward the dimmer's opacity as its backdrop goes; the dimmer, hidden till then (the
@@ -1207,7 +1259,7 @@ void App::close(HWND selected, const char* reason, bool fromGesture) {
         // Cross-fade Focus Dimmer in behind the activated window while the overview backdrop fades out.
         focusDimmer_.fadeInBehind(selected, std::max(0.20, cfg_.dimOutDuration));
     }
-    comp_.exit(selected, fromGesture, veil);
+    comp_.exit(selected, fromGesture, veil, landing);
 }
 
 // Vertical scroll (two-finger touchpad swipe or wheel) scrubs the exit: progress follows the
@@ -1263,7 +1315,7 @@ void App::onHScroll(int delta) {
     if (swipeLocked_) return;
     hAccum_ += delta;
     if (std::abs(hAccum_) >= kSwipeThreshold) {
-        requestDesktop(desktopState_->current + (hAccum_ > 0 ? 1 : -1));
+        requestDesktop(shownDesktop() + (hAccum_ > 0 ? 1 : -1));
         swipeLocked_ = true;
         hAccum_ = 0;
     }
@@ -1394,7 +1446,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             if (!(lp & (1 << 30))) quickLook(quickLook_ ? nullptr : focus_);  // not on auto-repeat
         }
         else if (ctrl && (wp == VK_LEFT || wp == VK_RIGHT) && desktopState_)
-            requestDesktop(desktopState_->current + (wp == VK_RIGHT ? 1 : -1));
+            requestDesktop(shownDesktop() + (wp == VK_RIGHT ? 1 : -1));
         else if (!ctrl && (wp == VK_LEFT || wp == VK_RIGHT || wp == VK_UP || wp == VK_DOWN)) {
             const NavDir dir = wp == VK_LEFT ? NavDir::Left : wp == VK_RIGHT ? NavDir::Right : wp == VK_UP ? NavDir::Up : NavDir::Down;
             int cur = -1;
@@ -1484,8 +1536,8 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (newDesktop_ != NewDesktop::None) {}
         else if (wp == kDesktopNew) desktops_.create();
         else if (!desktopState_) {}
-        else if (wp == kDesktopNext) requestDesktop(desktopState_->current + 1);
-        else if (wp == kDesktopPrev) requestDesktop(desktopState_->current - 1);
+        else if (wp == kDesktopNext) requestDesktop(shownDesktop() + 1);
+        else if (wp == kDesktopPrev) requestDesktop(shownDesktop() - 1);
         else if (wp >= 1 && wp <= 64) requestDesktop(int(wp) - 1);
         return 0;
     case WM_LBUTTONDOWN: {
@@ -1530,9 +1582,9 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         for (std::size_t i = 0; i < stripLayout_.tiles.size(); ++i)
             if (stripLayout_.tiles[i].contains(x, y)) {  // like macOS: go there and leave the overview; Alt stays in it
                 const bool stay = GetKeyState(VK_MENU) < 0;
-                if (!stay && desktopState_ && int(i) == desktopState_->current) { close(topWindow(), "desktop"); return 0; }
-                requestDesktop(int(i));
-                exitAfterSwitch_ = !stay && pendingDesktop_ >= 0;
+                if (!stay && desktopState_ && int(i) == shownDesktop()) { close(topWindow(), "desktop"); return 0; }
+                requestDesktop(int(i), !stay && veilable_);
+                if (!stay && !veilable_) exitAfterSwitch_ = pendingDesktop_ >= 0;  // close once it is there
                 return 0;
             }
         if (stripLayout_.plus.contains(x, y)) { desktops_.create(); return 0; }
@@ -1565,6 +1617,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         updateBackdrops(false);  // a slideshow may have moved on without telling us
         if (opt_.benchCycles > 0) {
             collectBenchSamples();
+            if (opt_.benchDesktops) { benchDesktops(); return 0; }
             if (opt_.benchRearrange) benchDrag();
             SetTimer(overlay_, kTimerBenchClose, opt_.benchRearrange ? 4200 : 400, nullptr);
         }
@@ -1621,7 +1674,21 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             log::write("drag: no answer from the shell after %u ms", kMoveTimeoutMs);
             moveDone(MoveResult::Broken);
         }
-        if (wp == kTimerExitSwitch && exitAfterSwitch_) {
+        if (wp == kTimerSwitch && pendingDesktop_ >= 0) {
+            log::write("desktop: no switch to %d reported%s", pendingDesktop_, jumping_ ? ", trying the shortcut" : "");
+            desktops_.endJump();
+            if (std::exchange(jumping_, false)) {
+                jumpBroken_ = true;
+                if (goToward(pendingDesktop_)) return 0;
+            }
+            pendingDesktop_ = -1;
+            if (state_ == State::Open || state_ == State::Opening) comp_.setStrip(stripContent());
+            refreshWindows();
+            if (exitAfterSwitch_ && state_ == State::Closing) finishLanding();
+        }
+        if (wp == kTimerExitSwitch && exitAfterSwitch_ && state_ == State::Closing) {
+            finishLanding();
+        } else if (wp == kTimerExitSwitch && exitAfterSwitch_) {
             refreshWindows();
             // Never previous_: it is on the desktop just left, and activating it would switch back.
             close(topWindow(), "desktop");
@@ -1725,6 +1792,20 @@ void App::benchDrag() {
             }
         post(WM_LBUTTONUP, stops.back().cx(), stops.back().cy());
         CloseHandle(tick);
+    }).detach();
+}
+
+// `--bench-desktops`: messages as from `--desktop N` and a click on a tile, to our overlay only. Every cycle ends on the
+// other desktop, so an even number of cycles ends where it began.
+void App::benchDesktops() {
+    if (!desktopState_ || desktopState_->desktops.size() < 2 || stripLayout_.tiles.size() < 2) { log::write("bench: needs two desktops"); close(previous_, "bench"); return; }
+    const int home = desktopState_->current, other = home > 0 ? home - 1 : 1;
+    std::thread([ov = overlay_, home, other, tile = stripLayout_.tiles[std::size_t(other)]] {
+        for (int d : {other, home}) {
+            PostMessageW(ov, kMsgDesktopCommand, WPARAM(d + 1), 0);
+            Sleep(1300);  // the shell's switch and its animation
+        }
+        PostMessageW(ov, WM_LBUTTONUP, 0, MAKELPARAM(WORD(short(std::lround(tile.cx()))), WORD(short(std::lround(tile.cy())))));
     }).detach();
 }
 

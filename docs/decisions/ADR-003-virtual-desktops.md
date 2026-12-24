@@ -1,6 +1,7 @@
 # ADR-003: Virtual Desktop Provider
 
-- Status: Accepted (Phase 3); ADR-010 proposes one exception, moving a window to another desktop
+- Status: Accepted (Phase 3); ADR-010 adds one exception, moving a window to another desktop. ADR-019 switches without the
+  shortcut from the overview; the shortcut is the fallback
 - Date: 2026-11-23
 
 ## Context

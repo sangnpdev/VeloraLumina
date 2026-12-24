@@ -11,6 +11,9 @@ constexpr UINT kMsgReinstall = WM_APP + 1;  // thread message to the hook thread
 // The hook procedure has no context parameter; one hook per process.
 WinTabDetector* g_detector = nullptr;
 HHOOK g_hook = nullptr;
+std::atomic<HWND> g_overview{nullptr};
+std::atomic<UINT> g_msg{0};
+std::atomic<WPARAM> g_prev{0}, g_next{0};
 }  // namespace
 
 bool KeyboardHook::start(bool acceptInjected, bool winKeyAlone) {
@@ -28,6 +31,11 @@ void KeyboardHook::stop() {
     thread_.join();
     CloseHandle(ready_);
     ready_ = nullptr;
+}
+
+void KeyboardHook::sendDesktopKeysTo(HWND overview, UINT msg, WPARAM prev, WPARAM next) {
+    if (overview) { g_msg = msg; g_prev = prev; g_next = next; }
+    g_overview = overview;
 }
 
 void KeyboardHook::reinstall() {
@@ -88,13 +96,24 @@ LRESULT CALLBACK KeyboardHook::proc(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION && g_detector) {
         const auto* k = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lp);
         const KeyEvent e{k->vkCode, wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN, (k->flags & LLKHF_INJECTED) != 0};
-        switch (g_detector->onKey(e)) {
+        const HWND overview = g_overview;
+        const auto action = g_detector->onKey(e, overview != nullptr);
+        switch (action) {
         case WinTabDetector::Action::Trigger:
             sendBridge();
             return 1;
         case WinTabDetector::Action::TriggerWinUp:
             sendBridge(WORD(k->vkCode));  // chord first, then the Win key-up: the shell keeps Start closed
             return 1;
+        case WinTabDetector::Action::DesktopPrev:
+        case WinTabDetector::Action::DesktopNext: {
+            PostMessageW(overview, g_msg, action == WinTabDetector::Action::DesktopPrev ? g_prev : g_next, 0);
+            INPUT mask[2]{};  // an unassigned key: Windows saw no arrow and must not take Win for a lone tap
+            for (INPUT& i : mask) { i.type = INPUT_KEYBOARD; i.ki.wVk = 0xE8; }
+            mask[1].ki.dwFlags = KEYEVENTF_KEYUP;
+            SendInput(2, mask, sizeof(INPUT));
+            return 1;
+        }
         case WinTabDetector::Action::Swallow:
             return 1;
         case WinTabDetector::Action::Pass:

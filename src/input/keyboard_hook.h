@@ -24,6 +24,9 @@ public:
     bool start(bool acceptInjected, bool winKeyAlone = false);
     void stop();
     void reinstall();  // after resume / display change / overview close: re-arm in case Windows dropped it
+    // While the overview is open: Ctrl+Win+Left/Right post `msg` with wParam `prev` / `next` to it, and Windows does not
+    // see the arrow, so its own switch animation does not run. nullptr: the keys are Windows' again.
+    static void sendDesktopKeysTo(HWND overview, UINT msg = 0, WPARAM prev = 0, WPARAM next = 0);
     bool active() const { return installed_; }
 
 private:

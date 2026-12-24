@@ -63,7 +63,7 @@ back or stay off (ADR-010, ADR-011).
 | Rearrange windows | Drag a window over the others (`Esc` undoes) |
 | Move a window to a desktop | Drag it onto a desktop tile, or onto `+` for a new one |
 | Go to a desktop | Click its tile (`Alt`+click stays in the overview) |
-| Switch desktop and stay | Scroll sideways, `Ctrl+←` / `Ctrl+→`, or `1`–`9` |
+| Switch desktop and stay | Scroll sideways, `Ctrl+←` / `Ctrl+→` (with or without `Win`), or `1`–`9` |
 | New desktop | `Ctrl+N` or the `+` tile |
 | App Exposé | `Ctrl+Shift+Alt+Down` (customizable in Control Center) |
 | Cycle windows of same app *(opt-in)* | `Alt+\`` / `Alt+Shift+\`` (macOS `Cmd+\`` style, stable order) |

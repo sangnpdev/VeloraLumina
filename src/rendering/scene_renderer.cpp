@@ -59,8 +59,8 @@ bool SceneRenderer::init(HWND overlay, int width, int height) {
     ComPtr<IDCompositionVisual3> strip3;
     if (SUCCEEDED(stripLayer_.As(&strip3))) strip3->SetOpacityMode(DCOMPOSITION_OPACITY_MODE_MULTIPLY);
     target_->SetRoot(root_.Get());
-    placeBackdrop(0, 0, 0, 0);
-    placeStrip(0, 0);
+    placeBackdrop(0, 0, 0);
+    placeStrip(0, 0, 0);
     if (!commit()) { reset(); return false; }
     log::write("scene renderer ready");
     return true;
@@ -252,7 +252,7 @@ void SceneRenderer::setBackdrops(const std::vector<BackdropSpec>& specs, const B
     }
     strip_ = {};  // the strip's tile previews use the wallpaper: redraw on the next setStrip
     stripPreview_.Reset();
-    placeBackdrop(0, 0, 0, 0);
+    placeBackdrop(0, 0, 0);
 }
 
 void SceneRenderer::setBareAreas(const std::vector<Rect>& areas) {
@@ -311,7 +311,7 @@ void SceneRenderer::placeVeil(double opacity) {
     }
 }
 
-void SceneRenderer::placeBackdrop(double presence, double transition, int direction, double bare) {
+void SceneRenderer::placeBackdrop(double presence, double page, double bare) {
     if (!backdropLayer_) return;
     // Opacity goes on the pictures, not on their layer: a fading group costs DWM a texture as large as the screens, every
     // frame, and frames were lost to it (ADR-013). Invisible pictures are taken out of the tree.
@@ -320,7 +320,7 @@ void SceneRenderer::placeBackdrop(double presence, double transition, int direct
         setOpacity(v, opacity);
         v->SetVisible(opacity > 0);
     };
-    const double q = direction == 0 ? 1.0 : std::clamp(transition, 0.0, 1.0);
+    const double q = page - std::floor(page);
     for (auto& b : backdrops_) {
         const float scale = 1.0f / kBackdropScale;
         const double maxShift = b.overscan;
@@ -329,15 +329,10 @@ void SceneRenderer::placeBackdrop(double presence, double transition, int direct
             v->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale) * D2D1::Matrix3x2F::Translation(float(-b.overscan + shift), 0.f));
             show(v3, opacity * presence);
         };
-        if (direction == 0) {
-            place(b.outgoing.Get(), b.outgoing3.Get(), 0, 1);
-            place(b.incoming.Get(), b.incoming3.Get(), 0, 0);
-        } else {
-            // Old backdrop drifts away slower than the cards; the new one drifts in and fades up over it. The old one stays
-            // opaque, or the real windows would shine through half way.
-            place(b.outgoing.Get(), b.outgoing3.Get(), -direction * maxShift * q, 1);
-            place(b.incoming.Get(), b.incoming3.Get(), direction * maxShift * (1 - q), q);
-        }
+        // The picture of the desktop on the left (outgoing) and, over it, of the one on the right (incoming), drifting slower
+        // than the cards. The lower one stays opaque, or the real windows would shine through half way.
+        place(b.outgoing.Get(), b.outgoing3.Get(), -maxShift * q, 1);
+        place(b.incoming.Get(), b.incoming3.Get(), maxShift * (1 - q), q);
     }
 }
 
@@ -754,8 +749,9 @@ double SceneRenderer::stripTileX(int index) const {
     return strip_.tiles[index].x;
 }
 
-void SceneRenderer::placeStrip(double presence, double ringX) {
+void SceneRenderer::placeStrip(double presence, double ringX, double shiftX) {
     if (!stripLayer_) return;
+    stripLayer_->SetOffsetX(float(shiftX));
     // Slides down from above the screen while fading in.
     stripLayer_->SetOffsetY(float(-(1.0 - std::clamp(presence, 0.0, 1.0)) * (strip_.band.h * 0.6)));
     ComPtr<IDCompositionVisual3> layer3;

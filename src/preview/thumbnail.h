@@ -35,7 +35,9 @@ public:
     bool create(HWND dest, HWND source, const RECT& sourceInWindow, const ThumbnailLayer& layer = {});
     // `dest` is in destination-window client coordinates. Skips the call (returns true) when nothing changed since
     // the last one, so a dead source is only detected on a change, and never for a visual (it just turns empty).
-    bool update(const Rect& dest, double opacity);
+    // `within` not empty: nothing is shown left or right of it (a card sliding off its monitor must not cross the next one).
+    // A plain DWM thumbnail is hidden instead once its middle is outside.
+    bool update(const Rect& dest, double opacity, const Rect& within = {});
     // Puts a visual above its siblings. False for a DWM thumbnail: create it again instead.
     bool raise();
     bool hide() { return update(lastDest_, 0.0); }  // where it last was
@@ -67,6 +69,7 @@ private:
     SIZE base_{};  // size of the visual at scale 1
     Rect lastDest_;
     double lastOpacity_ = -1.0;
+    bool clipped_ = false;
 };
 
 }  // namespace mc

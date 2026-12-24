@@ -46,6 +46,7 @@ void Thumbnail::swap(Thumbnail& o) noexcept {
     std::swap(base_, o.base_);
     std::swap(lastDest_, o.lastDest_);
     std::swap(lastOpacity_, o.lastOpacity_);
+    std::swap(clipped_, o.clipped_);
 }
 
 Thumbnail& Thumbnail::operator=(Thumbnail&& o) noexcept {
@@ -130,9 +131,18 @@ bool Thumbnail::raise() {
     return visual_ && SUCCEEDED(parent_->RemoveVisual(visual_.Get())) && SUCCEEDED(parent_->AddVisual(visual_.Get(), FALSE, nullptr));
 }
 
-bool Thumbnail::update(const Rect& dest, double opacity) {
+bool Thumbnail::update(const Rect& dest, double opacity, const Rect& within) {
     if (!h_) return false;
     if (visual_) {
+        const bool cut = !within.empty() && dest.w > 0 && (dest.x < within.x || dest.right() > within.right());
+        if (cut) {
+            const double left = std::max(dest.x, within.x) - dest.x, right = std::min(dest.right(), within.right()) - dest.x, k = base_.cx / dest.w;
+            if (right <= left) opacity = 0.0;
+            else visual_->SetClip(D2D1::RectF(float(left * k), 0.f, float(right * k), float(base_.cy)));  // scaled together with the picture
+        } else if (clipped_) {
+            visual_->SetClip(static_cast<IDCompositionClip*>(nullptr));
+        }
+        clipped_ = cut;
         if (dest != lastDest_ || opacity != lastOpacity_) {
             visual_->SetTransform(D2D1::Matrix3x2F(float(dest.w / base_.cx), 0.f, 0.f, float(dest.h / base_.cy), float(dest.x), float(dest.y)));
             visual3_->SetOpacity(float(std::clamp(opacity, 0.0, 1.0)));
@@ -141,6 +151,7 @@ bool Thumbnail::update(const Rect& dest, double opacity) {
         }
         return true;
     }
+    if (!within.empty() && (dest.cx() < within.x || dest.cx() > within.right())) opacity = 0.0;
     DWM_THUMBNAIL_PROPERTIES p{};
     p.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_OPACITY | DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY;
     p.rcDestination = {LONG(std::lround(dest.x)), LONG(std::lround(dest.y)), LONG(std::lround(dest.right())), LONG(std::lround(dest.bottom()))};
