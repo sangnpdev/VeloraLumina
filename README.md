@@ -19,7 +19,7 @@
 
 ---
 
-**Status: 0.11.0.** Phases 0–6 done. What works, what was measured and the known issues:
+**Status: 0.11.1.** Phases 0–6 done. What works, what was measured and the known issues:
 [`docs/benchmarks/phase-1.md`](docs/benchmarks/phase-1.md) … [`phase-6.md`](docs/benchmarks/phase-6.md).
 
 Settings stay in `%LOCALAPPDATA%\MissionControl\`, so existing configs keep working. Upgrading from a version before
