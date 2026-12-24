@@ -19,6 +19,7 @@ class KeyboardHook {
 public:
     static constexpr WORD kBridgeKey = VK_F24;  // modifiers: Ctrl+Alt (Win too when the user holds it)
     static constexpr WORD kDesktopPrevKey = VK_F21, kDesktopNextKey = VK_F22;  // same modifiers: Ctrl+Win+Left / Right
+    static constexpr WORD kSearchKey = VK_F20;  // same modifiers: Win+S
 
     ~KeyboardHook() { stop(); }
     // acceptInjected: tests only; winKeyAlone: a lone Win tap opens the overview. See WinTabDetector.
@@ -28,6 +29,7 @@ public:
     // on: Ctrl+Win+Left/Right become bridge chords, and Windows does not see the arrow, so its own switch animation does
     // not run. off: the keys are Windows' again.
     static void takeDesktopKeys(bool on);
+    static void takeSearchKey(bool on);  // Win+S likewise
     bool active() const { return installed_; }
 
 private:

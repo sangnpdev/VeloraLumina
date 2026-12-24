@@ -21,6 +21,7 @@
 #include "app/decorate_window.h"
 #include "app/focus_dimmer.h"
 #include "app/hot_corners.h"
+#include "app/search_panel.h"
 #include "app/tray_flyout.h"
 #include "app/update_checker.h"
 #include "app/window_pin.h"
@@ -60,6 +61,7 @@ public:
     static constexpr UINT kMsgMoveDone = WM_APP + 13;  // from the move worker. wParam: MoveResult, lParam: moveToken_
     static constexpr UINT kMsgOpenEffectsSettings = WM_APP + 14;  // `VeloraLumina.exe --effects-settings`
     static constexpr UINT kMsgOpenControlCenter = WM_APP + 15;    // `VeloraLumina.exe --control-center`
+    static constexpr UINT kMsgSearch = WM_APP + 16;               // `VeloraLumina.exe --search`
     static constexpr WPARAM kDesktopNext = 1000, kDesktopPrev = 1001, kDesktopNew = 1002;
 
     int run(HINSTANCE inst, const Options& opt);
@@ -121,6 +123,8 @@ private:
     void startSlide(int to);           // its switch and its end, once the pictures are on screen
     void startTakeover();
     void updateDesktopKeys();
+    void toggleSearch();         // the search panel (ADR-021); an open overview closes first
+    void configureSearch();
     void useRealSlots();  // every card at the place of its window
     bool goToward(int index);  // straight there if possible, else one step
     void removeDesktop(int index);  // switches to it first when it is not current (the shell removes only the current one)
@@ -205,6 +209,8 @@ private:
 
     KeyboardHook hook_;
     bool desktopKeys_ = false;  // the chords for Ctrl+Win+Left/Right are ours
+    bool searchKey_ = false;    // the chord for Win+S is ours
+    bool searchDue_ = false;    // to open once the overview is closed
     int slideTo_ = -1;  // desktop to slide to once the pictures are on screen
     LPARAM exitId_ = 0;  // of the last close; an older one's kMsgExitDone does not count
     Tray tray_;
@@ -232,6 +238,7 @@ private:
     DecorateWindow decorate_;
     void openDecorate(const std::string& themeId);
     TrayFlyout trayFlyout_;
+    SearchPanel search_;
     HotCorners hotCorners_;
     FocusDimmer focusDimmer_;
     WindowPin windowPin_;

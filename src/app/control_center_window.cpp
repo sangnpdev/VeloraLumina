@@ -46,6 +46,7 @@ enum CtrlId {
     ID_MC_TAKEOVER_WINTAB = 200,
     ID_MC_WINKEY_ALONE,
     ID_MC_SLIDE_KEYS,
+    ID_MC_SEARCH,
     ID_MC_CARD_TRAFFIC,
     ID_MC_MOVE_DESKTOPS,
     ID_MC_SAME_APP_CYCLE,
@@ -865,6 +866,9 @@ void ControlCenterWindow::rebuildScene() {
             addToggleRow(ID_MC_SLIDE_KEYS, colX + pad, colW - pad * 2, cy,
                          T(L"Smooth desktop switch (Ctrl + Win + \x2190 / \x2192)", L"Chuyển desktop mượt (Ctrl + Win + \x2190 / \x2192)"),
                          T(L"Windows slide at once, without the Windows animation (needs Take over Win + Tab)", L"Cửa sổ trượt ngay, không dùng animation của Windows (cần bật Thay thế phím Win + Tab)"), cfg.slideDesktopKeys);
+            addToggleRow(ID_MC_SEARCH, colX + pad, colW - pad * 2, cy,
+                         T(L"Search with Win + S", L"Tìm kiếm bằng Win + S"),
+                         T(L"Apps, files (through Everything), sums, weather; needs Take over Win + Tab", L"Ứng dụng, tệp (qua Everything), phép tính, thời tiết; cần bật Thay thế phím Win + Tab"), cfg.search);
             addToggleRow(ID_MC_CARD_TRAFFIC, colX + pad, colW - pad * 2, cy,
                          T(L"Show traffic lights on overview cards", L"Hiện nút đóng/thu nhỏ trên thẻ cửa sổ"),
                          T(L"Close, minimize, and zoom controls on hovered window cards", L"Nút điều khiển nhanh khi di chuột vào thẻ trong Mission Control"), cfg.trafficLights);
@@ -2156,6 +2160,7 @@ void ControlCenterWindow::onClickControl(const Control& c, bool auxClicked) {
     case ID_MC_TAKEOVER_WINTAB:
     case ID_MC_WINKEY_ALONE:
     case ID_MC_SLIDE_KEYS:
+    case ID_MC_SEARCH:
     case ID_MC_CARD_TRAFFIC:
     case ID_MC_MOVE_DESKTOPS:
     case ID_MC_SAME_APP_CYCLE:
@@ -2177,6 +2182,7 @@ void ControlCenterWindow::onClickControl(const Control& c, bool auxClicked) {
             if (c.id == ID_MC_TAKEOVER_WINTAB) cfg.takeoverWinTab = !cfg.takeoverWinTab;
             else if (c.id == ID_MC_WINKEY_ALONE) cfg.winKeyAlone = !cfg.winKeyAlone;
             else if (c.id == ID_MC_SLIDE_KEYS) cfg.slideDesktopKeys = !cfg.slideDesktopKeys;
+            else if (c.id == ID_MC_SEARCH) cfg.search = !cfg.search;
             else if (c.id == ID_MC_CARD_TRAFFIC) cfg.trafficLights = !cfg.trafficLights;
             else if (c.id == ID_MC_MOVE_DESKTOPS) cfg.moveBetweenDesktops = !cfg.moveBetweenDesktops;
             else if (c.id == ID_MC_SAME_APP_CYCLE) cfg.sameAppCycleHotkey = !cfg.sameAppCycleHotkey;

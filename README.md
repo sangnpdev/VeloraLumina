@@ -28,6 +28,7 @@ Settings stay in `%LOCALAPPDATA%\MissionControl\`, so existing configs keep work
 ## Highlights
 
 - **Overview on Win+Tab + Type-to-Filter.** All windows spread out with spring animations; windows of the same app sit together (ADR-015). Start typing while open to filter matching windows immediately with a live Spotlight-style search pill.
+- **Search on Win+S (opt-in).** A Spotlight-style panel: apps, files on every drive while you type, sums (`248 * 4`) and the weather (`weather in Tokyo`), with a preview of the chosen file. Files come from [Everything](https://www.voidtools.com/), which you install yourself (ADR-021).
 - **Virtual desktops.** A desktop strip on top: switch, create, and drag windows between desktops (ADR-003, ADR-010).
 - **Hot Corners (zero idle CPU).** Optionally trigger Mission Control, App Exposé, or Show Desktop by moving the cursor into any screen corner.
 - **Focus Dimmer (opt-in, HazeOver-style).** Subtly dims everything behind your active foreground window (0% CPU between window switches; auto-hides in fullscreen and Mission Control).
@@ -56,6 +57,7 @@ back or stay off (ADR-010, ADR-011).
 | Action | Input |
 |---|---|
 | Open / close the overview | `Win+Tab` (an extra hotkey can be set in Control Center) |
+| Search *(opt-in)* | `Win+S`; `↑` `↓` choose, `Enter` opens, `Ctrl+Enter` shows the folder, `Ctrl+C` copies the path, `Esc` closes |
 | Filter windows while open | Start typing any letters (`Backspace` / `Esc` to clear, `Enter` to focus) |
 | Switch to a window | Click it, or arrow keys + `Enter` |
 | Leave the overview | `Esc`, click the background, or scroll down |
@@ -86,6 +88,7 @@ VeloraLumina.exe --no-takeover            # leave Win+Tab to Windows Task View
 VeloraLumina.exe --quit                   # stop the running instance (Win+Tab goes back to Task View)
 VeloraLumina.exe --autostart on|off       # Start with Windows
 VeloraLumina.exe --desktop next|prev|new|N  # send a desktop command to the running instance
+VeloraLumina.exe --search                 # open or close the search panel (needs integration.search)
 VeloraLumina.exe --control-center         # open Control Center
 VeloraLumina.exe --effects-settings       # open Control Center on the Velora Effects page
 ```
@@ -105,6 +108,7 @@ Useful `integration` keys:
 | `takeoverWinTab` | `true` | `false` gives Win+Tab back to Windows Task View |
 | `winKeyAlone` | `false` | `true`: a tap of Win alone opens the overview. Start still opens by click or `Ctrl+Esc` |
 | `slideDesktopKeys` | `false` | `true`: `Ctrl+Win+←` / `→` slide the windows at once instead of Windows' own animation (needs `takeoverWinTab`) |
+| `search` | `false` | `true`: `Win+S` opens the search panel instead of Windows Search (needs `takeoverWinTab`; files need Everything) |
 | `hotkey` | `""` (off) | Optional always-on hotkey: Ctrl, Alt, Shift, Win + A–Z, 0–9, F1–F24, Space or an arrow |
 | `appExposeHotkey` | `Ctrl+Shift+Alt+Down` | App Exposé chord; press it again to close |
 | `moveBetweenDesktops` | `true` | Drag windows between desktops (build 26200 only) |
@@ -133,9 +137,12 @@ Specification: [`docs/docs-effects/`](docs/docs-effects/README.md).
 - **One registry value, only on request.** Start with Windows writes
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\MissionControl` when you tick it and removes it when you untick it.
   It also shows in Settings › Apps › Startup.
-- **Network.** The app makes no network requests by default. Only the weather-driven dynamic effect, when you turn it
-  on and give a city or coordinates, asks `api.open-meteo.com` (and `geocoding-api.open-meteo.com` for a city name)
-  for the current weather.
+- **Network.** The app makes no network requests by default. Two features ask `api.open-meteo.com` (and
+  `geocoding-api.open-meteo.com` for the name of a place) for the current weather: the weather-driven dynamic effect,
+  when you turn it on and give a city or coordinates, and the search panel, when you type a weather question. Nothing
+  else you type there leaves the computer.
+- **Search history.** The panel remembers which apps and files you opened from it (not what you typed) in
+  `%LOCALAPPDATA%\MissionControl\search-history.txt`. Its "…" menu clears it.
 - **Files.** Log: `%LOCALAPPDATA%\MissionControl\mc.log`, rewritten on every start. Crash dumps go to the same folder.
 
 ## Build from source

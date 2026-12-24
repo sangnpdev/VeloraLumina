@@ -12,6 +12,10 @@
 
 namespace mc::effects {
 
+// One GET over HTTPS, at most 64 KB; blocks for up to 3 s per phase. Also used by the search panel (ADR-021).
+bool httpsGet(const wchar_t* host, const wchar_t* path, std::string& bodyOut);
+WeatherCondition wmoToCondition(int code);
+
 struct WeatherStatus {
     WeatherCondition condition = WeatherCondition::Unknown;
     bool fresh = false;

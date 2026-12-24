@@ -280,10 +280,11 @@ std::vector<std::string> loadAnimationConfig(std::string_view jsonText, Animatio
         r.boolean(*v, "blur", "enabled", c.blurEnabled);
         r.number(*v, "blur", "intensity", c.blurIntensity);
     }
-    if (auto* v = root.find("integration"); r.object(v, "integration", {"takeoverWinTab", "winKeyAlone", "slideDesktopKeys", "moveBetweenDesktops", "compositionThumbnails", "hotkey", "appExposeHotkey", "tilingHotkeys", "sameAppCycleHotkey"})) {
+    if (auto* v = root.find("integration"); r.object(v, "integration", {"takeoverWinTab", "winKeyAlone", "slideDesktopKeys", "search", "moveBetweenDesktops", "compositionThumbnails", "hotkey", "appExposeHotkey", "tilingHotkeys", "sameAppCycleHotkey"})) {
         r.boolean(*v, "integration", "takeoverWinTab", c.takeoverWinTab);
         r.boolean(*v, "integration", "winKeyAlone", c.winKeyAlone);
         r.boolean(*v, "integration", "slideDesktopKeys", c.slideDesktopKeys);
+        r.boolean(*v, "integration", "search", c.search);
         r.boolean(*v, "integration", "moveBetweenDesktops", c.moveBetweenDesktops);
         r.boolean(*v, "integration", "compositionThumbnails", c.compositionThumbnails);
         r.boolean(*v, "integration", "tilingHotkeys", c.tilingHotkeys);
@@ -433,6 +434,7 @@ std::string serializeAnimationConfig(const AnimationConfig& c) {
     s += "    \"takeoverWinTab\": " + std::string(c.takeoverWinTab ? "true" : "false") + ",\n";
     s += "    \"winKeyAlone\": " + std::string(c.winKeyAlone ? "true" : "false") + ",\n";
     s += "    \"slideDesktopKeys\": " + std::string(c.slideDesktopKeys ? "true" : "false") + ",\n";
+    s += "    \"search\": " + std::string(c.search ? "true" : "false") + ",\n";
     s += "    \"moveBetweenDesktops\": " + std::string(c.moveBetweenDesktops ? "true" : "false") + ",\n";
     s += "    \"compositionThumbnails\": " + std::string(c.compositionThumbnails ? "true" : "false") + ",\n";
     s += "    \"tilingHotkeys\": " + std::string(c.tilingHotkeys ? "true" : "false") + ",\n";

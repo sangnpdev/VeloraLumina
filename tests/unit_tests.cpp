@@ -18,7 +18,9 @@
 #include "input/wintab_detector.h"
 #include "app/autostart.h"
 #include "ui/control_center_layout.h"
+#include "search/search_core.h"
 #include "ui/layout.h"
+#include "ui/search_layout.h"
 #include "ui/tile_menu_layout.h"
 #include "ui/traffic_lights.h"
 #include "window/app_registry.h"
@@ -1134,7 +1136,7 @@ TEST(config_default_file_matches_defaults) {
     CHECK(c.dimInDuration == d.dimInDuration && c.dimOutDuration == d.dimOutDuration && c.hoverScale == d.hoverScale);
     CHECK(c.desktopDuration == d.desktopDuration && c.gestureRubberBand == d.gestureRubberBand && c.gestureProjection == d.gestureProjection);
     CHECK(c.minimizedStartScale == d.minimizedStartScale && c.blurEnabled == d.blurEnabled && c.blurIntensity == d.blurIntensity);
-    CHECK(c.takeoverWinTab == d.takeoverWinTab && c.slideDesktopKeys == d.slideDesktopKeys);
+    CHECK(c.takeoverWinTab == d.takeoverWinTab && c.slideDesktopKeys == d.slideDesktopKeys && c.search == d.search);
     CHECK(c.compositionThumbnails == d.compositionThumbnails);
     AnimationConfig off;
     CHECK(loadAnimationConfig(R"({"integration": {"takeoverWinTab": false}})", off).empty() && !off.takeoverWinTab);
@@ -2769,6 +2771,7 @@ TEST(animation_config_serialize_roundtrip) {
     a.takeoverWinTab = false;
     a.winKeyAlone = true;
     a.slideDesktopKeys = true;
+    a.search = true;
     a.trafficLights = false;
     a.moveBetweenDesktops = false;
     a.entranceSpring = ui::springsForFeel(ui::FeelPreset::Snappy).entrance;
@@ -2795,7 +2798,7 @@ TEST(animation_config_serialize_roundtrip) {
     CHECK_NEAR(b.hoverScale, a.hoverScale, 1e-6);
     CHECK(b.takeoverWinTab == a.takeoverWinTab);
     CHECK(b.winKeyAlone == a.winKeyAlone);
-    CHECK(b.slideDesktopKeys == a.slideDesktopKeys);
+    CHECK(b.slideDesktopKeys == a.slideDesktopKeys && b.search == a.search);
     CHECK(b.trafficLights == a.trafficLights);
     CHECK(b.moveBetweenDesktops == a.moveBetweenDesktops);
     CHECK_NEAR(b.entranceSpring.stiffness, a.entranceSpring.stiffness, 1e-6);
@@ -2854,6 +2857,127 @@ TEST(animation_config_serialize_roundtrip) {
     CHECK(projected.y >= toMon.y && projected.bottom() <= toMon.bottom());
     CHECK_NEAR(projected.w, 1280.0, 2.0);
     CHECK_NEAR(projected.h, 700.0, 2.0);
+}
+
+// ---------- Search panel (ADR-021) ----------
+TEST(search_key_is_taken_only_as_win_s) {
+    using A = WinTabDetector::Action;
+    constexpr std::uint32_t win = 0x5B, s = 0x53, shift = 0xA0, ctrl = 0xA2, alt = 0xA4;
+    WinTabDetector d;
+    const auto key = [&](std::uint32_t vk, bool down, bool on = true) { return d.onKey({vk, down}, false, on); };
+    CHECK(key(s, true) == A::Pass && key(s, false) == A::Pass);
+    CHECK(key(win, true) == A::Pass && key(s, true) == A::Search && key(s, true) == A::Swallow && key(s, false) == A::Swallow);
+    CHECK(key(s, true) == A::Search);  // again while Win is still held
+    CHECK(key(win, false) == A::Pass && key(s, true) == A::Swallow && key(s, false) == A::Swallow && key(s, true) == A::Pass && key(s, false) == A::Pass);
+    for (const std::uint32_t m : {shift, ctrl, alt}) {
+        CHECK(key(win, true) == A::Pass && key(m, true) == A::Pass && key(s, true) == A::Pass && key(s, false) == A::Pass);
+        CHECK(key(m, false) == A::Pass && key(win, false) == A::Pass);
+    }
+    CHECK(key(win, true, false) == A::Pass && key(s, true, false) == A::Pass && key(s, false, false) == A::Pass);
+    CHECK(d.onKey({s, true, true}, false, true) == A::Pass);  // synthetic
+}
+
+TEST(search_folds_vietnamese) {
+    using search::fold;
+    CHECK(fold(L"Báo Cáo ĐỒ ÁN Ưu Tiên Ơn") == L"bao cao do an uu tien on");
+    CHECK(fold(L"Ba\u0301o") == L"bao");
+    CHECK(fold(L"Résumé_2024.PDF") == L"resume_2024.pdf");
+    CHECK(fold(L"\u5831\u544A") == L"\u5831\u544A");
+}
+
+TEST(search_calculates) {
+    using search::calculate;
+    const auto is = [](const wchar_t* s, double v) { const auto r = calculate(s); return r && std::abs(*r - v) < 1e-9; };
+    CHECK(is(L"248 * 4", 992) && is(L"248*4 =", 992) && is(L"2+3*4", 14) && is(L"(2+3)*4", 20) && is(L"2(3+4)", 14));
+    CHECK(is(L"10-2-3", 5) && is(L"2^3^2", 512) && is(L"-2^2", -4) && is(L"-3 + 5", 2) && is(L"8/4/2", 1) && is(L"2^-1", 0.5));
+    CHECK(is(L"200 + 10%", 220) && is(L"50% * 80", 40) && is(L"200 * 10%", 20) && is(L"100 - 25%", 75) && is(L"200 + (10%)", 200.1));
+    CHECK(is(L"1,000 * 2", 2000) && is(L"3,5 + 1", 4.5) && is(L"1.5\u00D72", 3) && is(L"9\u00F73", 3) && is(L"1920x1080", 2073600));
+    for (const wchar_t* s : {L"", L"2024", L"-5", L"248 *", L"1/0", L"(2+3", L"2+3)", L"abc", L"1..2+1", L"2 3 + 1", L"x", L"*", L"10%%", L"9^9^9^9"})
+        CHECK(!calculate(s));
+    CHECK(!calculate(std::wstring(200, L'(') + L"1+1"));
+    CHECK(!calculate(std::wstring(200, L'-') + L"1+1"));
+    CHECK(search::formatNumber(992) == L"992" && search::formatNumber(0.1 + 0.2) == L"0.3" && search::formatNumber(-0.0) == L"0");
+    CHECK(search::formatNumber(123456789012345.0) == L"123456789012345");
+}
+
+TEST(search_understands_the_query) {
+    using search::parseQuery;
+    const auto q = parseQuery(L"  Báo  cáo ");
+    CHECK(q.text == L"Báo  cáo" && q.tokens.size() == 2 && q.tokens[0] == L"bao" && !q.raw && !q.math);
+    CHECK(parseQuery(L"*.docx").raw && parseQuery(L"ext:pdf").raw && parseQuery(L"C:\\Users").raw);
+    CHECK(parseQuery(L"248 * 4").math && parseQuery(L"248 *").math && !parseQuery(L"248 *").raw);
+    CHECK(!parseQuery(L"2024-10").math && !parseQuery(L"1920x1080").math && !parseQuery(L"r").math);
+    CHECK(parseQuery(L"   ").tokens.empty());
+
+    using search::weatherPlace;
+    CHECK(weatherPlace(L"weather in Tokyo") == L"Tokyo" && weatherPlace(L"Weather Paris ") == L"Paris" && weatherPlace(L"tokyo weather") == L"tokyo");
+    CHECK(weatherPlace(L"thời tiết ở Hà Nội") == L"Hà Nội" && weatherPlace(L"thoi tiet Da Nang") == L"Da Nang" && weatherPlace(L"thời tiết tại Huế") == L"Huế");
+    CHECK(!weatherPlace(L"weather") && !weatherPlace(L"weather ") && !weatherPlace(L"weather in ") && !weatherPlace(L"weatherman") && !weatherPlace(L"thời tiết"));
+}
+
+TEST(search_ranks_names) {
+    using namespace search;
+    const auto score = [](const wchar_t* query, const wchar_t* name, bool app = false) { return matchScore(parseQuery(query), fold(name), app); };
+    CHECK(score(L"báo cáo", L"Bao cao.docx") == 100);
+    CHECK(score(L"calendar", L"Calendar") > score(L"calendar", L"Calendar Settings"));
+    CHECK(score(L"project", L"Project Brief.pdf") > score(L"project", L"Projection.pdf"));
+    CHECK(score(L"project", L"Projection.pdf") > score(L"project", L"My Project.pdf"));
+    CHECK(score(L"brief project", L"Project Brief.pdf") > score(L"rief project", L"Project Brief.pdf"));
+    CHECK(score(L"port", L"report.txt") > 0 && score(L"port", L"park.txt") == 0 && score(L"project x", L"Project.pdf") == 0);
+    CHECK(score(L"vsc", L"Visual Studio Code", true) > 0 && score(L"vsc", L"Visual Studio Code") == 0 && score(L"vsx", L"Visual Studio Code", true) == 0);
+    CHECK(score(L"", L"a") == 0);
+
+    const Places p{L"c:\\users\\me\\", L"c:\\windows\\", {L"c:\\users\\me\\documents\\"}};
+    const auto place = [&](const wchar_t* dir, const wchar_t* name = L"a.pdf") { return placeScore(p, dir, name, false); };
+    CHECK(place(L"c:\\users\\me\\documents\\") > place(L"c:\\users\\me\\other\\"));
+    CHECK(place(L"c:\\users\\me\\other\\") > place(L"d:\\work\\things\\x\\"));
+    CHECK(place(L"d:\\work\\") > place(L"c:\\program files\\"));
+    CHECK(place(L"c:\\program files\\") > place(L"c:\\users\\me\\appdata\\local\\") && place(L"d:\\a\\") > place(L"d:\\a\\.git\\"));
+    CHECK(place(L"d:\\a\\") > place(L"d:\\a\\", L"a.dll") && place(L"d:\\a\\src\\deep\\er\\") > place(L"d:\\a\\build-x\\"));
+    CHECK(recencyScore(0.1) > recencyScore(3) && recencyScore(3) > recencyScore(20) && recencyScore(4000) == 0);
+    CHECK(prefixSearch(parseQuery(L"project brief")) == L"startwith:\"project brief\"");
+}
+
+TEST(search_remembers_what_was_opened) {
+    search::History h;
+    CHECK(h.bonus(L"a", 100) == 0);
+    h.add(L"C:\\Báo cáo.docx", 100);
+    const int once = h.bonus(L"C:\\Báo cáo.docx", 100);
+    h.add(L"C:\\Báo cáo.docx", 100);
+    CHECK(once > 0 && h.bonus(L"C:\\Báo cáo.docx", 100) > once && h.bonus(L"C:\\Báo cáo.docx", 160) < once);
+    search::History again;
+    again.load(h.save() + L"junk\nx\ty\n-1\t5\tz\n3\t7\t\n");
+    CHECK(again.save() == h.save());
+    for (int i = 0; i < 1000; ++i) h.add(L"f" + std::to_wstring(i), 101);
+    CHECK(h.bonus(L"f999", 101) > 0 && h.bonus(L"C:\\Báo cáo.docx", 101) == 0);
+    h.add(L"bad\nname", 101);
+    CHECK(h.save().find(L"bad") == std::wstring::npos);
+}
+
+TEST(search_panel_layout) {
+    using ui::layoutSearch;
+    for (const double s : {1.0, 1.25, 1.5, 2.0}) {
+        const auto empty = layoutSearch({}, s);
+        CHECK(empty.h == empty.barH && empty.rows.empty() && !empty.wide);
+        const auto apps = layoutSearch({20, 0}, s);
+        CHECK(apps.apps == 6 && !apps.wide && apps.h > apps.rows.back().bottom());
+        const auto calc = layoutSearch({1, 0, true}, s);
+        CHECK(!calc.calc.empty() && calc.rows.size() == 1 && calc.rows[0].y >= calc.calc.bottom());
+        const auto weather = layoutSearch({3, 9, false, true}, s);
+        CHECK(!weather.wide && weather.rows.empty() && weather.h > weather.weatherGo.bottom());
+        const auto message = layoutSearch({0, 0, false, false, true}, s);
+        CHECK(!message.message.empty() && message.h > message.message.bottom());
+        for (int a = 0; a < 6; ++a)
+            for (int f = 1; f < 40; f += 3)
+                for (const bool c : {false, true}) {
+                    const auto l = layoutSearch({a, f, c}, s);
+                    CHECK(l.wide && l.files >= 1 && l.files <= f && l.apps == std::min(a, 3) && int(l.rows.size()) == l.apps + l.files);
+                    CHECK(l.h == layoutSearch({0, 1}, s).h && l.rows.back().bottom() < l.h && l.rows[0].right() < l.paneX);
+                    for (std::size_t i = 1; i < l.rows.size(); ++i) CHECK(l.rows[i].y >= l.rows[i - 1].bottom());
+                    CHECK(l.thumb.h > 80 * s && l.thumb.bottom() < l.open.y && l.reveal.w > 60 * s && l.reveal.right() < l.more.x && l.more.right() < l.w);
+                }
+        CHECK(layoutSearch({0, 40}, s).files >= 6);
+    }
 }
 
 int main() {

@@ -11,8 +11,6 @@
 
 namespace mc::effects {
 
-namespace {
-
 WeatherCondition wmoToCondition(int code) {
     if (code == 0 || code == 1) return WeatherCondition::Clear;
     if (code == 2 || code == 3 || code == 45 || code == 48) return WeatherCondition::Cloudy;
@@ -21,6 +19,8 @@ WeatherCondition wmoToCondition(int code) {
     if (code >= 95) return WeatherCondition::Storm;
     return WeatherCondition::Unknown;
 }
+
+namespace {
 
 const char* condLabel(WeatherCondition c) {
     switch (c) {
@@ -33,6 +33,8 @@ const char* condLabel(WeatherCondition c) {
     }
     return "Unknown";
 }
+
+}  // namespace
 
 bool httpsGet(const wchar_t* host, const wchar_t* path, std::string& bodyOut) {
     HINTERNET ses = WinHttpOpen(L"VeloraEffects/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
@@ -61,8 +63,6 @@ bool httpsGet(const wchar_t* host, const wchar_t* path, std::string& bodyOut) {
     WinHttpCloseHandle(ses);
     return ok;
 }
-
-}  // namespace
 
 void WeatherClient::configure(const WeatherConfig& cfg) {
     std::lock_guard l(mutex_);

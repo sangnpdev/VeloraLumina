@@ -46,6 +46,7 @@
     "takeoverWinTab": true,
     "winKeyAlone": false,
     "slideDesktopKeys": false,
+    "search": false,
     "moveBetweenDesktops": true,
     "compositionThumbnails": true
   }

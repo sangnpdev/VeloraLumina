@@ -16,7 +16,8 @@ public:
     // Trigger = swallow and open/close the overview. TriggerWinUp = the Win key-up of a lone Win tap: swallow
     // it, send the bridge chord, then re-inject the key-up, so the shell sees a Win chord and keeps Start closed.
     // DesktopPrev / DesktopNext = swallow and let the app switch desktops itself (Ctrl+Win+Left/Right).
-    enum class Action { Pass, Swallow, Trigger, TriggerWinUp, DesktopPrev, DesktopNext };
+    // Search = swallow and open the search panel (Win+S).
+    enum class Action { Pass, Swallow, Trigger, TriggerWinUp, DesktopPrev, DesktopNext, Search };
 
     // acceptInjected: also react to synthetic Win+Tab (tests only; in normal use synthetic input is
     // passed through, so our own injected keys can never loop back into the detector).
@@ -24,14 +25,15 @@ public:
     explicit WinTabDetector(bool acceptInjected = false, bool winKeyAlone = false)
         : acceptInjected_(acceptInjected), winKeyAlone_(winKeyAlone) {}
 
-    // desktopKeys: the app takes Ctrl+Win+Left/Right now.
-    Action onKey(const KeyEvent& e, bool desktopKeys = false);
+    // desktopKeys: the app takes Ctrl+Win+Left/Right now. searchKey: the app takes Win+S.
+    Action onKey(const KeyEvent& e, bool desktopKeys = false, bool searchKey = false);
 
 private:
     bool acceptInjected_, winKeyAlone_;
-    bool lwin_ = false, rwin_ = false, ctrl_ = false, alt_ = false;
+    bool lwin_ = false, rwin_ = false, ctrl_ = false, alt_ = false, shift_ = false;
     bool winAlone_ = false;  // Win is down and no other key was pressed since
     std::uint32_t arrowSwallowed_ = 0;  // same for Left / Right
+    bool searchSwallowed_ = false;      // same for S
     bool tabSwallowed_ = false;  // the Tab key-down was swallowed: swallow its repeats and key-up too
 };
 

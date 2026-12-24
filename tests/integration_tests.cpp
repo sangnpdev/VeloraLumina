@@ -17,6 +17,7 @@
 #include "input/keyboard_hook.h"
 #include "preview/thumbnail.h"
 #include "rendering/compositor_thread.h"
+#include "search/search_engine.h"
 #include "test_main.h"
 #include "window/window_manager.h"
 
@@ -727,7 +728,6 @@ TEST(card_of_a_window_scaled_by_windows_is_complete) {
     DestroyWindow(dest);
 }
 
-// Writes the real HKCU Run entry for a moment and restores whatever was there before.
 // ADR-019, ADR-020. The keys are injected with the hook accepting them; if it let them through, Windows would switch desktops.
 TEST(desktop_keys_become_our_chords_and_do_not_reach_windows) {
     HWND h = CreateWindowExW(0, L"Static", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
@@ -763,6 +763,76 @@ TEST(desktop_keys_become_our_chords_and_do_not_reach_windows) {
     DestroyWindow(h);
 }
 
+// ADR-021. If the hook let the key through, Windows Search would open and take the foreground.
+TEST(win_s_becomes_our_chord_and_does_not_reach_windows) {
+    HWND h = CreateWindowExW(0, L"Static", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    if (!RegisterHotKey(h, 1, MOD_WIN | MOD_CONTROL | MOD_ALT, KeyboardHook::kSearchKey)) {
+        std::printf("  SKIPPED: VeloraLumina is running and has this chord\n");
+        DestroyWindow(h);
+        return;
+    }
+    const HWND front = GetForegroundWindow();
+    KeyboardHook hook;
+    CHECK(hook.start(true));
+    KeyboardHook::takeSearchKey(true);
+    int got = 0;
+    for (auto [vk, up] : {std::pair{VK_LWIN, false}, {int('S'), false}, {int('S'), true}, {VK_LWIN, true}}) {
+        INPUT i{};
+        i.type = INPUT_KEYBOARD;
+        i.ki.wVk = WORD(vk);
+        i.ki.dwFlags = (up ? KEYEVENTF_KEYUP : 0) | (vk == VK_LWIN ? KEYEVENTF_EXTENDEDKEY : 0);
+        CHECK(SendInput(1, &i, sizeof(INPUT)) == 1);
+        Sleep(60);
+        for (MSG m; PeekMessageW(&m, h, WM_HOTKEY, WM_HOTKEY, PM_REMOVE);) ++got;
+    }
+    Sleep(700);  // time for a Start menu or a search that must not come
+    KeyboardHook::takeSearchKey(false);
+    hook.stop();
+    CHECK(got == 1);
+    CHECK(GetForegroundWindow() == front);
+    DestroyWindow(h);
+}
+
+// ADR-021. A new file with a name nobody else has is found through Everything, and an app through the shell.
+TEST(search_finds_files_and_apps) {
+    using namespace mc::search;
+    static HWND box = nullptr;
+    box = CreateWindowExW(0, L"Static", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    SearchEngine engine;
+    CHECK(engine.start(box));
+    unsigned id = 0;
+    const auto ask = [&](const std::wstring& text, auto enough) {
+        engine.query(parseQuery(text), ++id);
+        Answer a;
+        for (const ULONGLONG end = GetTickCount64() + 5000; GetTickCount64() < end && !enough(a);) {
+            pump(20);
+            if (Answer next = engine.takeAnswer(); next.id == id) a = std::move(next);
+        }
+        return a;
+    };
+    CHECK(!ask(L"notepad", [](const Answer& a) { return !a.apps.empty(); }).apps.empty());
+    CHECK(ask(L"2 * 3", [](const Answer& a) { return a.done; }).files.empty());  // arithmetic looks for no file
+
+    if (!FindWindowW(L"EVERYTHING_TASKBAR_NOTIFICATION", nullptr)) std::printf("  SKIPPED: Everything is not running\n");
+    else {
+        wchar_t temp[MAX_PATH];
+        GetTempPathW(MAX_PATH, temp);
+        const std::wstring name = L"Velora T\u00ECm ki\u1EBFm " + std::to_wstring(GetCurrentProcessId()) + L".txt", path = temp + name;
+        const HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+        CHECK(f != INVALID_HANDLE_VALUE);
+        CloseHandle(f);
+        const std::wstring query = L"velora tim kiem " + std::to_wstring(GetCurrentProcessId());  // no marks typed
+        Answer a;
+        for (int i = 0; i < 20 && a.files.empty(); ++i) a = ask(query + std::wstring(std::size_t(i % 2), L' '), [](const Answer& r) { return r.done; });  // its index follows within a second or two
+        CHECK(a.files.size() == 1 && a.files[0].name == name && a.files[0].kind == Item::Kind::File && a.files[0].modified.dwHighDateTime != 0);
+        DeleteFileW(path.c_str());
+        CHECK(ask(query, [](const Answer& r) { return r.done; }).files.empty());  // gone from the disk: gone from the list, whatever the index says
+    }
+    engine.stop();
+    DestroyWindow(box);
+}
+
+// Writes the real HKCU Run entry for a moment and restores whatever was there before.
 TEST(autostart_enable_disable_roundtrip) {
     constexpr wchar_t kRun[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     wchar_t saved[2048];

@@ -58,7 +58,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     mc::Options opt;
-    bool probe = false, quit = false;
+    bool probe = false, quit = false, search = false;
     WPARAM desktopCmd = 0;  // --desktop next|prev|new|N, forwarded to the running instance
     for (int i = 1; argv && i < argc; ++i) {
         const std::wstring a = argv[i];
@@ -83,6 +83,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         }
         else if (a == L"--config" && i + 1 < argc) opt.configPath = argv[++i];
         else if (a == L"--quit") quit = true;
+        else if (a == L"--search") search = true;  // opens the panel of the running instance (needs integration.search)
         else if (a == L"--desktop" && i + 1 < argc) {
             const std::wstring v = argv[++i];
             desktopCmd = v == L"next" ? mc::App::kDesktopNext : v == L"prev" ? mc::App::kDesktopPrev : v == L"new" ? mc::App::kDesktopNew : WPARAM(_wtoi(v.c_str()));
@@ -111,6 +112,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             else if (opt.settings) PostMessageW(other, mc::App::kMsgOpenSettings, 0, 0);
             else if (opt.effectsSettings) PostMessageW(other, mc::App::kMsgOpenEffectsSettings, 0, 0);
             else if (opt.controlCenter) PostMessageW(other, mc::App::kMsgOpenControlCenter, 0, 0);
+            else if (search) PostMessageW(other, mc::App::kMsgSearch, 0, 0);
             else if (desktopCmd) PostMessageW(other, mc::App::kMsgDesktopCommand, desktopCmd, 0);
             else PostMessageW(other, WM_HOTKEY, 1, 0);
         }
@@ -118,7 +120,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         mc::log::shutdown();
         return 0;
     }
-    if (quit || desktopCmd) { if (mutex) CloseHandle(mutex); return 0; }  // nothing running to command
+    if (quit || search || desktopCmd) { if (mutex) CloseHandle(mutex); return 0; }  // nothing running to command
 
     const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     mc::log::check(hr, "CoInitializeEx");

@@ -11,7 +11,7 @@ constexpr UINT kMsgReinstall = WM_APP + 1;  // thread message to the hook thread
 // The hook procedure has no context parameter; one hook per process.
 WinTabDetector* g_detector = nullptr;
 HHOOK g_hook = nullptr;
-std::atomic<bool> g_desktopKeys{false};
+std::atomic<bool> g_desktopKeys{false}, g_searchKey{false};
 }  // namespace
 
 bool KeyboardHook::start(bool acceptInjected, bool winKeyAlone) {
@@ -32,6 +32,7 @@ void KeyboardHook::stop() {
 }
 
 void KeyboardHook::takeDesktopKeys(bool on) { g_desktopKeys = on; }
+void KeyboardHook::takeSearchKey(bool on) { g_searchKey = on; }
 
 void KeyboardHook::reinstall() {
     if (threadId_) PostThreadMessageW(threadId_, kMsgReinstall, 0, 0);
@@ -91,7 +92,7 @@ LRESULT CALLBACK KeyboardHook::proc(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION && g_detector) {
         const auto* k = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lp);
         const KeyEvent e{k->vkCode, wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN, (k->flags & LLKHF_INJECTED) != 0};
-        switch (g_detector->onKey(e, g_desktopKeys)) {
+        switch (g_detector->onKey(e, g_desktopKeys, g_searchKey)) {
         case WinTabDetector::Action::Trigger:
             sendBridge(kBridgeKey);
             return 1;
@@ -103,6 +104,9 @@ LRESULT CALLBACK KeyboardHook::proc(int code, WPARAM wp, LPARAM lp) {
             return 1;
         case WinTabDetector::Action::DesktopNext:
             sendBridge(kDesktopNextKey);
+            return 1;
+        case WinTabDetector::Action::Search:
+            sendBridge(kSearchKey);
             return 1;
         case WinTabDetector::Action::Swallow:
             return 1;

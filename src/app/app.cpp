@@ -35,7 +35,8 @@ std::wstring widen(const std::string& utf8) {
     return w;
 }
 constexpr int kHotkeyId = 1, kHotkeyBridgeWin = 2, kHotkeyBridge = 3, kHotkeyAppExpose = 4,
-              kHotkeyDesktopPrevWin = 5, kHotkeyDesktopPrev = 6, kHotkeyDesktopNextWin = 7, kHotkeyDesktopNext = 8;
+              kHotkeyDesktopPrevWin = 5, kHotkeyDesktopPrev = 6, kHotkeyDesktopNextWin = 7, kHotkeyDesktopNext = 8,
+              kHotkeySearchWin = 19, kHotkeySearch = 20;
 constexpr int kHotkeyTileLeft = 10, kHotkeyTileRight = 11, kHotkeyTileUp = 12, kHotkeyTileDown = 13, kHotkeyTileCenter = 14,
               kHotkeyTilePin = 15, kHotkeyTileNextMon = 16, kHotkeySameAppNext = 17, kHotkeySameAppPrev = 18;
 
@@ -88,6 +89,7 @@ int App::run(HINSTANCE inst, const Options& opt) {
         registerTilingHotkeys();
         startTakeover();
         tray_.add(overlay_, inst);
+        configureSearch();
     }
 
     if (desktops_.init()) desktopState_ = desktops_.read();
@@ -592,6 +594,8 @@ void App::updateSearchFilter() {
 // The hook turns the keys it takes into Ctrl+Alt+F-key chords (plus Win while the user holds it); all of them are ours.
 void App::startTakeover() {
     for (int id = kHotkeyDesktopPrevWin; id <= kHotkeyDesktopNext; ++id) UnregisterHotKey(overlay_, id);
+    UnregisterHotKey(overlay_, kHotkeySearchWin);
+    UnregisterHotKey(overlay_, kHotkeySearch);
     UnregisterHotKey(overlay_, kHotkeyBridgeWin);
     UnregisterHotKey(overlay_, kHotkeyBridge);
     if (!cfg_.takeoverWinTab || opt_.noTakeover) {
@@ -609,15 +613,32 @@ void App::startTakeover() {
     desktopKeys_ = bridge(kHotkeyDesktopPrevWin, kHotkeyDesktopPrev, KeyboardHook::kDesktopPrevKey) &&
                    bridge(kHotkeyDesktopNextWin, kHotkeyDesktopNext, KeyboardHook::kDesktopNextKey);
     if (!desktopKeys_) log::lastError("RegisterHotKey(bridge Ctrl+Alt+F21/F22): Ctrl+Win+Left/Right stay with Windows");
+    searchKey_ = bridge(kHotkeySearchWin, kHotkeySearch, KeyboardHook::kSearchKey);
+    if (!searchKey_) log::lastError("RegisterHotKey(bridge Ctrl+Alt+F20): Win+S stays with Windows");
     updateDesktopKeys();
     if (!hook_.start(opt_.hookAcceptInjected, cfg_.winKeyAlone)) log::write("Win+Tab takeover unavailable: hook not installed");
 }
 
 void App::updateDesktopKeys() {
     KeyboardHook::takeDesktopKeys(desktopKeys_ && (cfg_.slideDesktopKeys || state_ == State::Open || state_ == State::Opening));
+    KeyboardHook::takeSearchKey(searchKey_ && search_.ready());  // else the key stays with Windows
+}
+
+void App::configureSearch() {
+    search_.configure(GetModuleHandleW(nullptr), cfg_.search, cfg_.language == "vi", [this] {
+        if (state_ == State::Idle && !controlCenter_.isOpen()) trimWorkingSet();
+    });
+    updateDesktopKeys();
+}
+
+void App::toggleSearch() {
+    if (state_ == State::Idle) { search_.toggle(); return; }
+    searchDue_ = true;
+    close(previous_, "search");
 }
 
 void App::applyConfigChanges(const AnimationConfig& next) {
+    const bool searchChanged = next.search != cfg_.search || next.language != cfg_.language;
     const bool hookChanged = (next.takeoverWinTab != cfg_.takeoverWinTab) || (next.winKeyAlone != cfg_.winKeyAlone);
     const bool hkChanged = (next.hotkey != cfg_.hotkey) || (next.appExposeHotkey != cfg_.appExposeHotkey);
     const bool tileHkChanged = (next.tilingHotkeys != cfg_.tilingHotkeys) || (next.sameAppCycleHotkey != cfg_.sameAppCycleHotkey);
@@ -642,6 +663,7 @@ void App::applyConfigChanges(const AnimationConfig& next) {
         hook_.stop();
         startTakeover();
     }
+    if (searchChanged && opt_.benchCycles == 0) configureSearch();
     updateDesktopKeys();
     if (compChanged && state_ == State::Idle) {
         comp_.stop();
@@ -1206,6 +1228,7 @@ void App::warmUp() {
 
 void App::open(bool keepSlots, bool still) {
     if (state_ == State::Open || state_ == State::Opening) return;
+    searchDue_ = false;
     const auto t0 = std::chrono::steady_clock::now();
     if (state_ == State::Idle) previous_ = GetForegroundWindow();
     windows_ = desktopWindows();
@@ -1446,6 +1469,8 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             slideDesktop(-1);
         } else if (wp == kHotkeyDesktopNextWin || wp == kHotkeyDesktopNext) {
             slideDesktop(1);
+        } else if (wp == kHotkeySearchWin || wp == kHotkeySearch) {
+            toggleSearch();
         } else if (wp == kHotkeyAppExpose) {
             if (state_ == State::Open || state_ == State::Opening) close(previous_, "app expose");
             else openAppExpose();
@@ -1586,6 +1611,9 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case kMsgOpenControlCenter:
         openControlCenter(ui::ControlCenterPage::Home);
         return 0;
+    case kMsgSearch:
+        toggleSearch();
+        return 0;
     case UpdateChecker::kMsgUpdateChecked:
         controlCenter_.refresh();
         return 0;
@@ -1706,6 +1734,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         effects_.setOverviewSuppressed(false, overviewGen_);
         if (!veiled) focusDimmer_.setSuppressed(false, std::max(0.20, cfg_.dimOutDuration));
         windowPin_.setSuppressed(false);
+        if (std::exchange(searchDue_, false)) search_.toggle();
         if (backdropsDue_) SetTimer(overlay_, kTimerWallpaper, kWallpaperMs, nullptr);
         if (opt_.benchCycles > 0) {
             collectBenchSamples();
@@ -1795,6 +1824,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DESTROY:
         WTSUnRegisterSessionNotification(overlay_);
         trayFlyout_.close();
+        search_.configure(nullptr, false, false, {});
         decorate_.close();
         controlCenter_.close();
         windowPin_.clearAll();
@@ -1804,7 +1834,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         hook_.stop();  // give Win+Tab back to Windows first
         tray_.remove();
         comp_.stop();  // thumbnails must be unregistered while their destination window still exists
-        for (int id : {kHotkeyId, kHotkeyBridgeWin, kHotkeyBridge, kHotkeyAppExpose, kHotkeyDesktopPrevWin, kHotkeyDesktopPrev, kHotkeyDesktopNextWin, kHotkeyDesktopNext,
+        for (int id : {kHotkeyId, kHotkeyBridgeWin, kHotkeyBridge, kHotkeyAppExpose, kHotkeyDesktopPrevWin, kHotkeyDesktopPrev, kHotkeyDesktopNextWin, kHotkeyDesktopNext, kHotkeySearchWin, kHotkeySearch,
                        kHotkeyTileLeft, kHotkeyTileRight, kHotkeyTileUp, kHotkeyTileDown, kHotkeyTileCenter,
                        kHotkeyTilePin, kHotkeyTileNextMon, kHotkeySameAppNext, kHotkeySameAppPrev}) UnregisterHotKey(overlay_, id);
         PostQuitMessage(0);

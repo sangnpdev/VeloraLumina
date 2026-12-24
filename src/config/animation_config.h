@@ -58,6 +58,8 @@ struct AnimationConfig {
     // "integration.slideDesktopKeys": Ctrl+Win+Left/Right slide the windows themselves instead of Windows' own animation
     // (ADR-020). Needs takeoverWinTab; off by default. In the open overview the keys are always taken.
     bool slideDesktopKeys = false;
+    // "integration.search": Win+S opens the search panel instead of Windows Search (ADR-021). Needs takeoverWinTab.
+    bool search = false;
     // "integration.moveBetweenDesktops": drag a card onto a desktop in the strip (ADR-010). Only on allow-listed builds.
     bool moveBetweenDesktops = true;
     // "integration.compositionThumbnails": window previews as composition visuals (ADR-011). Only on allow-listed builds;
