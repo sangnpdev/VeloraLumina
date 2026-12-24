@@ -36,6 +36,8 @@ changes, and Task View must stay reachable if the app crashes.
 6. **Crash safety is structural**: the hook belongs to the process. Process exit or crash removes it;
    a stalled hook thread is removed by Windows after `LowLevelHooksTimeout`. The app re-installs the
    hook after every overview close, display change and resume, in case Windows dropped it.
+7. **Held keys are forgotten when the input desktop changes** (lock screen, UAC, Ctrl+Alt+Del; `EVENT_SYSTEM_DESKTOPSWITCH`, and the
+   session-unlock message). Key-ups over there never reach the hook: after Win+L it took Win for held, and the first tap went to Start.
 
 ## Verified on build 26200 (`scripts/takeover-smoke.ps1`)
 

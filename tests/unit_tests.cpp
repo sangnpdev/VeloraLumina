@@ -2887,6 +2887,11 @@ TEST(search_opens_on_a_lone_win_tap) {
     CHECK(key(win, true) == A::Pass && key(e, true) == A::Pass && key(e, false) == A::Pass && key(win, false) == A::Pass);  // Win+E
     CHECK(key(win, true) == A::Pass && key(s, true) == A::Search && key(s, false) == A::Swallow && key(win, false) == A::Pass);  // once
     CHECK(key(win, true, false) == A::Pass && key(win, false, false) == A::TriggerWinUp);
+    // Win+L, and the Win key-up goes to the lock screen.
+    CHECK(key(win, true) == A::Pass && key(0x4C, true) == A::Pass);
+    d.forgetKeys();
+    CHECK(key(s, true) == A::Pass && key(s, false) == A::Pass);  // a plain S
+    CHECK(key(win, true) == A::Pass && key(win, false) == A::SearchWinUp);
 }
 
 TEST(search_folds_vietnamese) {

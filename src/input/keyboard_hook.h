@@ -26,6 +26,7 @@ public:
     bool start(bool acceptInjected, bool winKeyAlone = false);
     void stop();
     void reinstall();  // after resume / display change / overview close: re-arm in case Windows dropped it
+    void forgetKeys();  // after unlocking: no key counts as held. Other desktop switches are noticed by the hook itself.
     // on: Ctrl+Win+Left/Right become bridge chords, and Windows does not see the arrow, so its own switch animation does
     // not run. off: the keys are Windows' again.
     static void takeDesktopKeys(bool on);

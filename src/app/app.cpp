@@ -1809,7 +1809,10 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_WTSSESSION_CHANGE:
         if (wp == WTS_SESSION_LOCK) effects_.setSessionLocked(true);
-        else if (wp == WTS_SESSION_UNLOCK) effects_.setSessionLocked(false);
+        else if (wp == WTS_SESSION_UNLOCK) {
+            effects_.setSessionLocked(false);
+            hook_.forgetKeys();
+        }
         return 0;
     case WM_POWERBROADCAST:
         if (wp == PBT_APMSUSPEND) {

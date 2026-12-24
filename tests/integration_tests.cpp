@@ -824,6 +824,56 @@ TEST(win_tap_becomes_our_search_chord_and_keeps_start_closed) {
     DestroyWindow(h);
 }
 
+// Win+L: the lock screen is another desktop, so the hook never sees the Win key-up. The first tap afterwards must still work.
+TEST(win_tap_works_after_win_was_let_go_on_another_desktop) {
+    HWND h = CreateWindowExW(0, L"Static", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    if (!RegisterHotKey(h, 1, MOD_WIN | MOD_CONTROL | MOD_ALT, KeyboardHook::kSearchKey)) {
+        std::printf("  SKIPPED: VeloraLumina is running and has this chord\n");
+        DestroyWindow(h);
+        return;
+    }
+    static const auto press = [](WORD vk, bool up) {
+        INPUT i{};
+        i.type = INPUT_KEYBOARD;
+        i.ki.wVk = vk;
+        i.ki.dwFlags = (up ? KEYEVENTF_KEYUP : 0) | (vk == VK_LWIN ? KEYEVENTF_EXTENDEDKEY : 0);
+        CHECK(SendInput(1, &i, sizeof(INPUT)) == 1);
+        Sleep(60);
+    };
+    const HDESK home = OpenInputDesktop(0, FALSE, DESKTOP_SWITCHDESKTOP);
+    static HDESK away = nullptr;
+    away = CreateDesktopW(L"mc_test_lock", nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+    CHECK(home && away);
+    KeyboardHook hook;
+    CHECK(hook.start(true));
+    KeyboardHook::takeSearchTap(true);
+    if (home && away) {
+        press(VK_LWIN, false);
+        press(VK_F20, false);  // stands for the L: any key that makes it a chord
+        press(VK_F20, true);
+        CHECK(SwitchDesktop(away));
+        std::thread([] {
+            CHECK(SetThreadDesktop(away));
+            press(VK_LWIN, true);
+        }).join();
+        CHECK(SwitchDesktop(home));
+        Sleep(200);
+        for (MSG m; PeekMessageW(&m, h, WM_HOTKEY, WM_HOTKEY, PM_REMOVE);) {}
+        press(VK_LWIN, false);
+        press(VK_LWIN, true);
+        Sleep(300);
+    }
+    int got = 0;
+    for (MSG m; PeekMessageW(&m, h, WM_HOTKEY, WM_HOTKEY, PM_REMOVE);) ++got;
+    KeyboardHook::takeSearchTap(false);
+    hook.stop();
+    CHECK(got == 1);
+    CHECK(GetAsyncKeyState(VK_LWIN) >= 0);
+    if (away) CloseDesktop(away);
+    if (home) CloseDesktop(home);
+    DestroyWindow(h);
+}
+
 // ADR-021. A new file with a name nobody else has is found through Everything, and an app through the shell.
 TEST(search_finds_files_and_apps) {
     using namespace mc::search;

@@ -7,7 +7,8 @@
 namespace mc {
 
 namespace {
-constexpr UINT kMsgReinstall = WM_APP + 1;  // thread message to the hook thread
+constexpr UINT kMsgReinstall = WM_APP + 1;  // thread messages to the hook thread
+constexpr UINT kMsgForgetKeys = WM_APP + 2;
 // The hook procedure has no context parameter; one hook per process.
 WinTabDetector* g_detector = nullptr;
 HHOOK g_hook = nullptr;
@@ -39,6 +40,10 @@ void KeyboardHook::reinstall() {
     if (threadId_) PostThreadMessageW(threadId_, kMsgReinstall, 0, 0);
 }
 
+void KeyboardHook::forgetKeys() {
+    if (threadId_) PostThreadMessageW(threadId_, kMsgForgetKeys, 0, 0);
+}
+
 void KeyboardHook::run(bool acceptInjected, bool winKeyAlone) {
     threadId_ = GetCurrentThreadId();
     MSG msg;
@@ -52,13 +57,20 @@ void KeyboardHook::run(bool acceptInjected, bool winKeyAlone) {
         if (!g_hook) log::lastError("SetWindowsHookEx(WH_KEYBOARD_LL)");
     };
     install();
+    // Win+L: the lock screen gets the Win key-up. Without this the first Win tap after unlocking went to Start.
+    const HWINEVENTHOOK desktopSwitch = SetWinEventHook(EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH, nullptr,
+        [](HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) { if (g_detector) g_detector->forgetKeys(); }, 0, 0, WINEVENT_OUTOFCONTEXT);
+    if (!desktopSwitch) log::lastError("SetWinEventHook(desktop switch)");
     log::write("keyboard hook %s%s", installed_ ? "installed" : "NOT installed", acceptInjected ? " (accepting injected input: test mode)" : "");
     SetEvent(ready_);
 
     // The hook procedure runs on this thread, inside GetMessage: keep this loop free of other work.
     while (GetMessageW(&msg, nullptr, 0, 0) > 0)
         if (msg.message == kMsgReinstall && !msg.hwnd) install();
+        else if (msg.message == kMsgForgetKeys && !msg.hwnd) detector.forgetKeys();
+        else DispatchMessageW(&msg);
 
+    if (desktopSwitch) UnhookWinEvent(desktopSwitch);
     if (g_hook) UnhookWindowsHookEx(g_hook);
     g_hook = nullptr;
     g_detector = nullptr;

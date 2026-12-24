@@ -28,6 +28,8 @@ public:
     // desktopKeys: the app takes Ctrl+Win+Left/Right now. searchKey: the app takes Win+S.
     // searchTap: a lone Win tap opens the search panel; it goes before winKeyAlone.
     Action onKey(const KeyEvent& e, bool desktopKeys = false, bool searchKey = false, bool searchTap = false);
+    // The input desktop changed (lock screen, UAC, Ctrl+Alt+Del): key-ups over there never reach us, so nothing counts as held.
+    void forgetKeys() { *this = WinTabDetector(acceptInjected_, winKeyAlone_); }
 
 private:
     bool acceptInjected_, winKeyAlone_;
