@@ -36,7 +36,8 @@ std::wstring widen(const std::string& utf8) {
 }
 constexpr int kHotkeyId = 1, kHotkeyBridgeWin = 2, kHotkeyBridge = 3, kHotkeyAppExpose = 4,
               kHotkeyDesktopPrevWin = 5, kHotkeyDesktopPrev = 6, kHotkeyDesktopNextWin = 7, kHotkeyDesktopNext = 8,
-              kHotkeySearchWin = 19, kHotkeySearch = 20;
+              kHotkeySearchWin = 19, kHotkeySearch = 20,
+              kHotkeySwitch = 21, kHotkeySwitchShift = 22;
 constexpr int kHotkeyTileLeft = 10, kHotkeyTileRight = 11, kHotkeyTileUp = 12, kHotkeyTileDown = 13, kHotkeyTileCenter = 14,
               kHotkeyTilePin = 15, kHotkeyTileNextMon = 16, kHotkeySameAppNext = 17, kHotkeySameAppPrev = 18;
 
@@ -95,6 +96,7 @@ int App::run(HINSTANCE inst, const Options& opt) {
         startTakeover();
         tray_.add(overlay_, inst);
         configureSearch();
+        configureSwitcher();
     }
 
     if (desktops_.init()) desktopState_ = desktops_.read();
@@ -601,6 +603,8 @@ void App::startTakeover() {
     for (int id = kHotkeyDesktopPrevWin; id <= kHotkeyDesktopNext; ++id) UnregisterHotKey(overlay_, id);
     UnregisterHotKey(overlay_, kHotkeySearchWin);
     UnregisterHotKey(overlay_, kHotkeySearch);
+    UnregisterHotKey(overlay_, kHotkeySwitch);
+    UnregisterHotKey(overlay_, kHotkeySwitchShift);
     UnregisterHotKey(overlay_, kHotkeyBridgeWin);
     UnregisterHotKey(overlay_, kHotkeyBridge);
     if (!cfg_.takeoverWinTab || opt_.noTakeover) {
@@ -620,6 +624,9 @@ void App::startTakeover() {
     if (!desktopKeys_) log::lastError("RegisterHotKey(bridge Ctrl+Alt+F21/F22): Ctrl+Win+Left/Right stay with Windows");
     searchKey_ = bridge(kHotkeySearchWin, kHotkeySearch, KeyboardHook::kSearchKey);
     if (!searchKey_) log::lastError("RegisterHotKey(bridge Ctrl+Alt+F20): Win+S stays with Windows");
+    switchKey_ = RegisterHotKey(overlay_, kHotkeySwitch, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, KeyboardHook::kSwitchKey) &&
+                 RegisterHotKey(overlay_, kHotkeySwitchShift, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, KeyboardHook::kSwitchKey);
+    if (!switchKey_) log::lastError("RegisterHotKey(bridge Ctrl+Alt+F19): Alt+Tab stays with Windows");
     if (!hook_.start(opt_.hookAcceptInjected, cfg_.winKeyAlone)) log::write("Win+Tab takeover unavailable: hook not installed");
     updateDesktopKeys();
 }
@@ -630,7 +637,14 @@ void App::updateDesktopKeys() {
     KeyboardHook::takeSearchKey(search);
     KeyboardHook::takeSearchTap(search && cfg_.searchWithWinKey);
     KeyboardHook::takeCapsLock(hook_.active() && cfg_.capsLockOverview);
+    // The open overview is a window of its own to Windows' Alt+Tab, as before.
+    KeyboardHook::takeAltTab(switchKey_ && switcher_.ready() && state_ != State::Open && state_ != State::Opening ? overlay_ : nullptr);
     configureTouchpad();
+}
+
+void App::configureSwitcher() {
+    switcher_.configure(GetModuleHandleW(nullptr), cfg_.appSwitcher, [this] { return wm_.enumerate(rules_); });
+    updateDesktopKeys();
 }
 
 void App::configureSearch() {
@@ -647,7 +661,7 @@ void App::toggleSearch() {
 }
 
 void App::applyConfigChanges(const AnimationConfig& next) {
-    const bool searchChanged = next.search != cfg_.search;
+    const bool searchChanged = next.search != cfg_.search, switcherChanged = next.appSwitcher != cfg_.appSwitcher;
     const bool hookChanged = (next.takeoverWinTab != cfg_.takeoverWinTab) || (next.winKeyAlone != cfg_.winKeyAlone);
     const bool hkChanged = (next.hotkey != cfg_.hotkey) || (next.appExposeHotkey != cfg_.appExposeHotkey);
     const bool tileHkChanged = (next.tilingHotkeys != cfg_.tilingHotkeys) || (next.sameAppCycleHotkey != cfg_.sameAppCycleHotkey);
@@ -673,6 +687,7 @@ void App::applyConfigChanges(const AnimationConfig& next) {
         startTakeover();
     }
     if (searchChanged && opt_.benchCycles == 0) configureSearch();
+    if (switcherChanged && opt_.benchCycles == 0) configureSwitcher();
     updateDesktopKeys();
     if (compChanged && state_ == State::Idle) {
         comp_.stop();
@@ -1551,7 +1566,11 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (wp) saveSession();  // a forced shutdown does not ask
         else sessionSaved_ = false;
         return 0;
+    case KeyboardHook::kMsgSwitch:
+        switcher_.key(WinTabDetector::Action(wp));
+        return 0;
     case WM_HOTKEY:
+        if (wp == kHotkeySwitch || wp == kHotkeySwitchShift) { switcher_.commit(); return 0; }
         if (std::exchange(swipeOpens_, false) && (wp == kHotkeyBridge || wp == kHotkeyBridgeWin) && state_ == State::Idle) {
             log::write("open: three fingers");
             appFilter_.clear();
@@ -1931,6 +1950,8 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         WTSUnRegisterSessionNotification(overlay_);
         trayFlyout_.close();
         search_.configure(nullptr, false, {}, {});
+        KeyboardHook::takeAltTab(nullptr);
+        switcher_.configure(nullptr, false, {});
         touchpad_.stop();
         restorer_.stop();
         decorate_.close();
@@ -1942,7 +1963,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         hook_.stop();  // give Win+Tab back to Windows first
         tray_.remove();
         comp_.stop();  // thumbnails must be unregistered while their destination window still exists
-        for (int id : {kHotkeyId, kHotkeyBridgeWin, kHotkeyBridge, kHotkeyAppExpose, kHotkeyDesktopPrevWin, kHotkeyDesktopPrev, kHotkeyDesktopNextWin, kHotkeyDesktopNext, kHotkeySearchWin, kHotkeySearch,
+        for (int id : {kHotkeyId, kHotkeyBridgeWin, kHotkeyBridge, kHotkeyAppExpose, kHotkeyDesktopPrevWin, kHotkeyDesktopPrev, kHotkeyDesktopNextWin, kHotkeyDesktopNext, kHotkeySearchWin, kHotkeySearch, kHotkeySwitch, kHotkeySwitchShift,
                        kHotkeyTileLeft, kHotkeyTileRight, kHotkeyTileUp, kHotkeyTileDown, kHotkeyTileCenter,
                        kHotkeyTilePin, kHotkeyTileNextMon, kHotkeySameAppNext, kHotkeySameAppPrev}) UnregisterHotKey(overlay_, id);
         PostQuitMessage(0);

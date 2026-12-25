@@ -35,6 +35,7 @@ switches capitals).
 (files need Everything from voidtools.com, installed and running);
 "searchWithWinKey": true opens it with a tap of the Win key alone as well.
 Type "open prev" in it to reopen the apps that were open when Windows was last shut down.
+"integration": { "appSwitcher": true } makes Alt+Tab switch between apps: one icon per app, Down for its windows.
 "integration": { "touchpadGestures": true } makes three fingers on a touchpad swipe the overview open
 and closed, and a tap open the search panel; four fingers swipe between desktops (set the gestures with
 three and four fingers to "Nothing" in Windows).

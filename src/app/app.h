@@ -26,6 +26,7 @@
 #include "app/tray_flyout.h"
 #include "app/update_checker.h"
 #include "app/window_pin.h"
+#include "app/app_switcher.h"
 #include "app/window_tiler.h"
 #include "effects/effects_manager.h"
 #include "session/session.h"
@@ -110,6 +111,7 @@ private:
     void scrubTo(double raw, bool grab);
     void endScroll();
     void configureTouchpad();
+    void configureSwitcher();
     void onTouchpad(const TouchEvent& e);  // three and four fingers (ADR-023)
     void openPrevious();        // "open prev": starts the apps of the last session, or stops doing so (ADR-022)
     void saveSession();
@@ -224,6 +226,8 @@ private:
 
     KeyboardHook hook_;
     bool desktopKeys_ = false;  // the chords for Ctrl+Win+Left/Right are ours
+    AppSwitcher switcher_;         // Alt+Tab (ADR-024)
+    bool switchKey_ = false;       // its chord is ours
     bool searchKey_ = false;    // the chord for Win+S is ours
     bool searchDue_ = false;    // to open once the overview is closed
     int slideTo_ = -1;  // desktop to slide to once the pictures are on screen

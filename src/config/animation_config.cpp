@@ -282,13 +282,14 @@ std::vector<std::string> loadAnimationConfig(std::string_view jsonText, Animatio
         r.boolean(*v, "blur", "enabled", c.blurEnabled);
         r.number(*v, "blur", "intensity", c.blurIntensity);
     }
-    if (auto* v = root.find("integration"); r.object(v, "integration", {"takeoverWinTab", "winKeyAlone", "slideDesktopKeys", "search", "searchWithWinKey", "capsLockOverview", "touchpadGestures", "moveBetweenDesktops", "compositionThumbnails", "hotkey", "appExposeHotkey", "tilingHotkeys", "sameAppCycleHotkey"})) {
+    if (auto* v = root.find("integration"); r.object(v, "integration", {"takeoverWinTab", "winKeyAlone", "slideDesktopKeys", "search", "searchWithWinKey", "capsLockOverview", "appSwitcher", "touchpadGestures", "moveBetweenDesktops", "compositionThumbnails", "hotkey", "appExposeHotkey", "tilingHotkeys", "sameAppCycleHotkey"})) {
         r.boolean(*v, "integration", "takeoverWinTab", c.takeoverWinTab);
         r.boolean(*v, "integration", "winKeyAlone", c.winKeyAlone);
         r.boolean(*v, "integration", "slideDesktopKeys", c.slideDesktopKeys);
         r.boolean(*v, "integration", "search", c.search);
         r.boolean(*v, "integration", "searchWithWinKey", c.searchWithWinKey);
         r.boolean(*v, "integration", "capsLockOverview", c.capsLockOverview);
+        r.boolean(*v, "integration", "appSwitcher", c.appSwitcher);
         r.boolean(*v, "integration", "touchpadGestures", c.touchpadGestures);
         r.boolean(*v, "integration", "moveBetweenDesktops", c.moveBetweenDesktops);
         r.boolean(*v, "integration", "compositionThumbnails", c.compositionThumbnails);
@@ -442,6 +443,7 @@ std::string serializeAnimationConfig(const AnimationConfig& c) {
     s += "    \"search\": " + std::string(c.search ? "true" : "false") + ",\n";
     s += "    \"searchWithWinKey\": " + std::string(c.searchWithWinKey ? "true" : "false") + ",\n";
     s += "    \"capsLockOverview\": " + std::string(c.capsLockOverview ? "true" : "false") + ",\n";
+    s += "    \"appSwitcher\": " + std::string(c.appSwitcher ? "true" : "false") + ",\n";
     s += "    \"touchpadGestures\": " + std::string(c.touchpadGestures ? "true" : "false") + ",\n";
     s += "    \"moveBetweenDesktops\": " + std::string(c.moveBetweenDesktops ? "true" : "false") + ",\n";
     s += "    \"compositionThumbnails\": " + std::string(c.compositionThumbnails ? "true" : "false") + ",\n";

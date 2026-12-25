@@ -6,7 +6,8 @@ Read `docs/architecture/system-design.md` and `docs/decisions/` before changing 
 
 - **Thread ownership.** Every `HTHUMBNAIL`, the D3D11 device and the DComp device live on the
   compositor thread (`src/rendering/compositor_thread.cpp`). The UI thread only sends commands.
-  Do not call DWM thumbnail or DComp APIs from the UI thread.
+  Do not call DWM thumbnail or DComp APIs from the UI thread. The one exception is the Alt+Tab panel (`src/app/app_switcher.cpp`,
+  ADR-024): plain thumbnails in a window of its own, never on screen together with the overview.
 - **Hot corners** (`src/app/hot_corners.cpp`) keep one global foreground hook and a one-shot 700 ms timer, only while a corner is on: a topmost
   window of another program (the bar of MyDockFinder) can come to lie over the 2x2 px window. No mouse hook, no global reorder hook.
 - **No idle work.** The compositor thread blocks on an event while idle. Do not add timers,
@@ -61,11 +62,13 @@ Read `docs/architecture/system-design.md` and `docs/decisions/` before changing 
 - **Last session** (`src/session/`, ADR-022): written only when Windows ends the session, on the UI thread, while Windows waits: keep `capture` well under
   a second. No timer that saves. No window title and no command line of a process goes into the file.
 - **Touchpad** (`src/input/touchpad.cpp`, ADR-023): Raw Input only, registered only while the option is on. Never write Windows' own gesture settings.
+- **Alt+Tab** (`src/app/app_switcher.cpp`, ADR-024): the hook only posts. A key it swallowed while switching stays swallowed until its key-up;
+  Alt's key-up goes out after our chord in the same `SendInput`. The 200 ms timer runs only while switching.
 - Retarget animations with `AnimatedValue::springTo` / `VisualMotion::springTo` from the current
   state. Never restart a card from a stored start rect: that drops velocity and causes a jolt.
 - Integration tests must pump messages while waiting (`pump()`), and must wait for the product's
   own filter to accept new windows: the shell cloaks and re-cloaks new windows for a while.
-- Pure modules (`animation`, `ui/layout`, `ui/tile_menu_layout`, `window/layout_engine`, `window/window_filter`, `ui/search_layout`, `search/search_core`, `session/session_core`, `input/touchpad_gesture`, `config`) must stay free of
+- Pure modules (`animation`, `ui/layout`, `ui/tile_menu_layout`, `window/layout_engine`, `window/window_filter`, `ui/search_layout`, `ui/switcher_layout`, `search/search_core`, `session/session_core`, `input/touchpad_gesture`, `config`) must stay free of
   `<windows.h>` and must have unit tests in `tests/unit_tests.cpp`.
 
 ## Velora Effects development

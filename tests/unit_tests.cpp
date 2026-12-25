@@ -23,6 +23,7 @@
 #include "search/search_core.h"
 #include "ui/layout.h"
 #include "ui/search_layout.h"
+#include "ui/switcher_layout.h"
 #include "ui/tile_menu_layout.h"
 #include "ui/traffic_lights.h"
 #include "window/app_registry.h"
@@ -1138,7 +1139,7 @@ TEST(config_default_file_matches_defaults) {
     CHECK(c.dimInDuration == d.dimInDuration && c.dimOutDuration == d.dimOutDuration && c.hoverScale == d.hoverScale);
     CHECK(c.desktopDuration == d.desktopDuration && c.gestureRubberBand == d.gestureRubberBand && c.gestureProjection == d.gestureProjection);
     CHECK(c.minimizedStartScale == d.minimizedStartScale && c.blurEnabled == d.blurEnabled && c.blurIntensity == d.blurIntensity);
-    CHECK(c.takeoverWinTab == d.takeoverWinTab && c.slideDesktopKeys == d.slideDesktopKeys && c.search == d.search && c.searchWithWinKey == d.searchWithWinKey && c.capsLockOverview == d.capsLockOverview && c.touchpadGestures == d.touchpadGestures);
+    CHECK(c.takeoverWinTab == d.takeoverWinTab && c.slideDesktopKeys == d.slideDesktopKeys && c.search == d.search && c.searchWithWinKey == d.searchWithWinKey && c.capsLockOverview == d.capsLockOverview && c.touchpadGestures == d.touchpadGestures && c.appSwitcher == d.appSwitcher);
     CHECK(c.compositionThumbnails == d.compositionThumbnails);
     AnimationConfig off;
     CHECK(loadAnimationConfig(R"({"integration": {"takeoverWinTab": false}})", off).empty() && !off.takeoverWinTab);
@@ -2778,6 +2779,7 @@ TEST(animation_config_serialize_roundtrip) {
     a.searchWithWinKey = true;
     a.capsLockOverview = true;
     a.touchpadGestures = true;
+    a.appSwitcher = true;
     a.trafficLights = false;
     a.moveBetweenDesktops = false;
     a.entranceSpring = ui::springsForFeel(ui::FeelPreset::Snappy).entrance;
@@ -2804,7 +2806,7 @@ TEST(animation_config_serialize_roundtrip) {
     CHECK_NEAR(b.hoverScale, a.hoverScale, 1e-6);
     CHECK(b.takeoverWinTab == a.takeoverWinTab);
     CHECK(b.winKeyAlone == a.winKeyAlone);
-    CHECK(b.slideDesktopKeys == a.slideDesktopKeys && b.search == a.search && b.searchWithWinKey == a.searchWithWinKey && b.capsLockOverview == a.capsLockOverview && b.touchpadGestures == a.touchpadGestures);
+    CHECK(b.slideDesktopKeys == a.slideDesktopKeys && b.search == a.search && b.searchWithWinKey == a.searchWithWinKey && b.capsLockOverview == a.capsLockOverview && b.touchpadGestures == a.touchpadGestures && b.appSwitcher == a.appSwitcher);
     CHECK(b.trafficLights == a.trafficLights);
     CHECK(b.moveBetweenDesktops == a.moveBetweenDesktops);
     CHECK_NEAR(b.entranceSpring.stiffness, a.entranceSpring.stiffness, 1e-6);
@@ -2994,6 +2996,83 @@ TEST(three_fingers_swipe_and_tap) {
     g.feed(15.00, at(3, 10, 30)); g.feed(15.50, at(4, 10, 30)); CHECK(g.feed(15.55, at(4, 20, 30)).kind == K::None); g.feed(15.6, {});
     g.feed(16.00, at(4, 10, 30)); g.feed(16.01, at(5, 10, 30)); CHECK(g.feed(16.05, at(4, 20, 30)).kind == K::None); g.feed(16.1, {});
     g.feed(17.00, at(4, 10, 30)); g.feed(17.01, at(3, 10, 30)); CHECK(g.feed(17.05, at(3, 10, 20)).kind == K::None && g.feed(17.1, {}).kind == K::None);
+}
+
+// ---------- app switcher (ADR-024) ----------
+
+TEST(alt_tab_goes_to_the_switcher_until_alt_is_let_go) {
+    using A = WinTabDetector::Action;
+    constexpr std::uint32_t tab = 0x09, lalt = 0xA4, ralt = 0xA5, shift = 0xA0, ctrl = 0xA2, win = 0x5B, esc = 0x1B, left = 0x25, up = 0x26, right = 0x27,
+                            down = 0x28, q = 0x51, w = 0x57, f4 = 0x73;
+    WinTabDetector d;
+    const auto key = [&](std::uint32_t vk, bool isDown, bool on = true) { return d.onKey({vk, isDown}, false, false, false, false, on); };
+    // off: Windows' keys
+    CHECK(key(lalt, true, false) == A::Pass && key(tab, true, false) == A::Pass && key(tab, false, false) == A::Pass && key(lalt, false, false) == A::Pass);
+    CHECK(key(lalt, true) == A::Pass && key(tab, true) == A::SwitchNext && key(tab, true) == A::SwitchNext && key(tab, false) == A::Swallow);
+    CHECK(key(shift, true) == A::Pass && key(tab, true) == A::SwitchPrev && key(tab, false) == A::Swallow && key(shift, false) == A::Pass);
+    CHECK(key(left, true) == A::SwitchLeft && key(left, false) == A::Swallow && key(right, true) == A::SwitchRight && key(up, true) == A::SwitchUp && key(down, true) == A::SwitchDown);
+    CHECK(key(w, true) == A::SwitchClose && key(w, false) == A::Swallow && key(q, true) == A::SwitchQuit && key(q, false) == A::Swallow && key(f4, true) == A::Swallow && key(esc, true) == A::SwitchCancel && key(esc, false) == A::Swallow);
+    CHECK(key(tab, true) == A::SwitchNext);  // again after Esc, Alt still down
+    CHECK(key(lalt, false) == A::SwitchCommit && key(tab, true) == A::Swallow && key(tab, false) == A::Swallow && key(right, false) == A::Swallow);  // no lone key-up for the next app
+    CHECK(key(tab, true) == A::Pass && key(w, true) == A::Pass && key(w, false) == A::Pass && key(right, false) == A::Pass);
+    CHECK(key(ralt, true) == A::Pass && key(tab, true) == A::SwitchNext && key(ralt, false) == A::SwitchCommit && key(tab, false) == A::Swallow);
+    // Alt alone, Ctrl+Alt+Tab, Win+Alt+Tab stay with Windows
+    CHECK(key(lalt, true) == A::Pass && key(lalt, false) == A::Pass);
+    for (const std::uint32_t mod : {ctrl, win})
+        CHECK(key(mod, true) == A::Pass && key(lalt, true) == A::Pass && key(tab, true) == A::Pass && key(tab, false) == A::Pass && key(lalt, false) == A::Pass && key(mod, false) == A::Pass);
+    // a key held before Alt+Tab keeps its key-up
+    CHECK(key(q, true) == A::Pass && key(lalt, true) == A::Pass && key(tab, true) == A::SwitchNext && key(q, false) == A::Pass);
+    // Alt let go in front of an elevated window: no key is taken any more
+    d.syncModifiers(false, false, false, false);
+    CHECK(key(tab, false) == A::Swallow && key(q, true) == A::Pass && key(tab, true) == A::Pass);
+}
+
+TEST(switcher_choice) {
+    ui::SwitcherPick p;
+    p.begin({1, 3, 2}, true, false);
+    CHECK(p.app == 1 && p.window == 0 && !p.inWindows);  // the app before the one in front
+    p.side(1); CHECK(p.app == 2);
+    p.tab(false); CHECK(p.app == 0);
+    p.down(); CHECK(!p.inWindows);  // one window
+    p.tab(true); p.down(); CHECK(p.app == 2 && p.inWindows && p.window == 0);
+    p.side(1); p.side(1); CHECK(p.window == 0); p.side(-1); CHECK(p.window == 1);
+    p.up(); CHECK(!p.inWindows && p.window == 0);
+    p.begin({2, 1}, true, false); p.tab(true); p.down(); CHECK(p.app == 0 && p.window == 1);  // of the app in front: the other window
+    p.begin({1, 1, 1}, true, true); CHECK(p.app == 2);
+    p.begin({1, 1}, false, false); CHECK(p.app == 0);  // the desktop is in front
+    p.begin({4}, true, false); CHECK(p.app == 0);
+    p.begin({}, false, false); CHECK(p.empty()); p.tab(false); p.side(1); p.down(); p.remove(0, 0); CHECK(p.empty());
+    // windows that close
+    p.begin({1, 3, 1}, true, false); p.down(); p.side(-1); CHECK(p.window == 2);
+    p.remove(1, 0); CHECK(p.window == 1 && p.windows[1] == 2);
+    p.remove(1, 1); CHECK(p.window == 0 && !p.inWindows);
+    p.remove(0, 0); CHECK(p.app == 0 && !p.frontFirst && p.windows.size() == 2);
+    p.tab(false); p.remove(1, 0); CHECK(p.app == 0 && p.windows.size() == 1);
+    p.remove(0, 0); CHECK(p.empty());
+}
+
+TEST(switcher_layout_fits_and_keeps_its_middle) {
+    for (const double scale : {1.0, 1.5, 2.0})
+        for (const int apps : {1, 2, 7, 25, 80}) {
+            const double maxW = 1840 * scale;
+            const auto one = ui::layoutSwitcher(apps, {1.6}, maxW, scale);
+            CHECK(one.tiles.empty() && one.w <= maxW + 2);
+            CHECK(!one.cells.empty() && one.cells.size() == one.icons.size() && int(one.cells.size()) <= apps);
+            CHECK(std::abs(one.cells.front().x + one.cells.back().right()) < 1e-6);
+            for (const double width : {10.0, 150.0, 5000.0})
+                for (const Rect& c : one.cells) {
+                    const Rect n = ui::switcherName(one.name, c.cx(), width);
+                    CHECK(n.x >= -one.w / 2 && n.right() <= one.w / 2 && n.bottom() <= one.h && n.w >= std::min(width, one.name.w));
+                }
+            for (const std::size_t n : {2u, 3u, 9u, 60u}) {
+                const auto l = ui::layoutSwitcher(apps, std::vector<double>(n, 1.78), maxW, scale);
+                CHECK(l.cells == one.cells && l.h > one.h && l.w >= one.w && l.w <= maxW + 2);
+                CHECK(l.tiles.size() >= 2 && l.tiles.size() <= n && l.shots.size() == l.tiles.size() && l.titles.size() == l.tiles.size());
+                CHECK(std::abs(l.tiles.front().x + l.tiles.back().right()) <= 2 && l.tiles.back().bottom() < l.h && l.tiles.front().y > l.name.y);
+                for (std::size_t i = 1; i < l.tiles.size(); ++i) CHECK(l.tiles[i].x > l.tiles[i - 1].right());
+            }
+        }
+    CHECK(ui::layoutSwitcher(7, {}, 1840, 1).cells.size() == 7 && ui::layoutSwitcher(7, {}, 1840, 1).cells[0].w == 92);
 }
 
 TEST(caps_lock_opens_the_overview) {

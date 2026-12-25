@@ -65,6 +65,9 @@ struct AnimationConfig {
     // "integration.capsLockOverview": CapsLock opens the overview instead of switching capitals; Shift+CapsLock still does that.
     // Needs takeoverWinTab; off by default.
     bool capsLockOverview = false;
+    // "integration.appSwitcher": Alt+Tab shows a row of apps instead of Windows' list of windows (ADR-024). Needs takeoverWinTab;
+    // off by default.
+    bool appSwitcher = false;
     // "integration.touchpadGestures": three fingers up / down on a touchpad open / close the overview under the fingers, a tap opens
     // the search panel, four fingers left / right switch the desktop (ADR-023). Needs takeoverWinTab; off by default.
     bool touchpadGestures = false;

@@ -13,6 +13,7 @@ constexpr UINT kMsgForgetKeys = WM_APP + 2;
 WinTabDetector* g_detector = nullptr;
 HHOOK g_hook = nullptr;
 std::atomic<bool> g_desktopKeys{false}, g_searchKey{false}, g_searchTap{false}, g_capsLock{false};
+std::atomic<HWND> g_switcher{nullptr};
 }  // namespace
 
 bool KeyboardHook::start(bool acceptInjected, bool winKeyAlone) {
@@ -35,6 +36,7 @@ void KeyboardHook::stop() {
 void KeyboardHook::takeDesktopKeys(bool on) { g_desktopKeys = on; }
 void KeyboardHook::takeSearchKey(bool on) { g_searchKey = on; }
 void KeyboardHook::takeSearchTap(bool on) { g_searchTap = on; }
+void KeyboardHook::takeAltTab(HWND w) { g_switcher = w; }
 
 void KeyboardHook::takeCapsLock(bool on) {
     if (on && !g_capsLock && GetKeyState(VK_CAPITAL) & 1) {  // the key could not switch it off any more
@@ -90,15 +92,15 @@ void KeyboardHook::run(bool acceptInjected, bool winKeyAlone) {
     log::write("keyboard hook removed");
 }
 
-void KeyboardHook::sendBridge(WORD bridge, WORD winUp) {
+void KeyboardHook::sendBridge(WORD bridge, WORD modUp) {
     // Ctrl+Alt+`bridge`; modifiers the user already holds are left alone (same rule as desktop shortcuts).
-    // winUp: a Win key whose key-up the hook swallowed; it is released after the chord.
+    // modUp: a Win or Alt key whose key-up the hook swallowed; it is released after the chord.
     std::vector<INPUT> in;
     auto key = [&](WORD vk, bool up) {
         INPUT i{};
         i.type = INPUT_KEYBOARD;
         i.ki.wVk = vk;
-        i.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
+        i.ki.dwFlags = (up ? KEYEVENTF_KEYUP : 0) | (vk == VK_RMENU ? KEYEVENTF_EXTENDEDKEY : 0);
         in.push_back(i);
     };
     const bool ctrlHeld = GetAsyncKeyState(VK_CONTROL) < 0, altHeld = GetAsyncKeyState(VK_MENU) < 0;
@@ -108,7 +110,7 @@ void KeyboardHook::sendBridge(WORD bridge, WORD winUp) {
     key(bridge, true);
     if (!altHeld) key(VK_MENU, true);
     if (!ctrlHeld) key(VK_CONTROL, true);
-    if (winUp) key(winUp, true);
+    if (modUp) key(modUp, true);
     if (SendInput(UINT(in.size()), in.data(), sizeof(INPUT)) != in.size()) log::lastError("SendInput(bridge chord)");
 }
 
@@ -120,7 +122,9 @@ LRESULT CALLBACK KeyboardHook::proc(int code, WPARAM wp, LPARAM lp) {
             const auto held = [](int vk) { return GetAsyncKeyState(vk) < 0; };
             g_detector->syncModifiers(held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT), held(VK_LWIN) || held(VK_RWIN));
         }
-        switch (g_detector->onKey(e, g_desktopKeys, g_searchKey, g_searchTap, g_capsLock)) {
+        const HWND switcher = g_switcher;
+        const auto action = g_detector->onKey(e, g_desktopKeys, g_searchKey, g_searchTap, g_capsLock, switcher != nullptr);
+        switch (action) {
         case WinTabDetector::Action::Trigger:
             sendBridge(kBridgeKey);
             return 1;
@@ -141,8 +145,14 @@ LRESULT CALLBACK KeyboardHook::proc(int code, WPARAM wp, LPARAM lp) {
             return 1;
         case WinTabDetector::Action::Swallow:
             return 1;
+        case WinTabDetector::Action::SwitchCommit:
+            sendBridge(kSwitchKey, WORD(k->vkCode));
+            return 1;
         case WinTabDetector::Action::Pass:
             break;
+        default:  // the other keys of the switcher
+            PostMessageW(switcher, kMsgSwitch, WPARAM(action), 0);
+            return 1;
         }
     }
     return CallNextHookEx(nullptr, code, wp, lp);

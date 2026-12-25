@@ -843,6 +843,42 @@ TEST(win_s_becomes_our_chord_and_does_not_reach_windows) {
     DestroyWindow(h);
 }
 
+// Alt+Tab: one message for Tab, our chord when Alt goes up, no switcher of Windows, no menu below and no key left down.
+TEST(alt_tab_goes_to_our_switcher_and_does_not_reach_windows) {
+    HWND h = CreateWindowExW(0, L"Static", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    if (!RegisterHotKey(h, 1, MOD_CONTROL | MOD_ALT, KeyboardHook::kSwitchKey)) {
+        std::printf("  SKIPPED: VeloraLumina is running and has this chord\n");
+        DestroyWindow(h);
+        return;
+    }
+    const HWND front = GetForegroundWindow();
+    KeyboardHook hook;
+    CHECK(hook.start(true));
+    KeyboardHook::takeAltTab(h);
+    std::vector<WPARAM> keys;
+    int commits = 0, early = 0;
+    for (auto [vk, up] : {std::pair{VK_LMENU, false}, {VK_TAB, false}, {VK_TAB, true}, {VK_DOWN, false}, {VK_DOWN, true}, {VK_LMENU, true}}) {
+        INPUT i{};
+        i.type = INPUT_KEYBOARD;
+        i.ki.wVk = WORD(vk);
+        i.ki.dwFlags = (up ? KEYEVENTF_KEYUP : 0) | (vk == VK_DOWN ? KEYEVENTF_EXTENDEDKEY : 0);
+        CHECK(SendInput(1, &i, sizeof(INPUT)) == 1);
+        Sleep(60);
+        for (MSG m; PeekMessageW(&m, h, 0, 0, PM_REMOVE);) {
+            if (m.message == KeyboardHook::kMsgSwitch) keys.push_back(m.wParam);
+            if (m.message == WM_HOTKEY) ++(vk == VK_LMENU && up ? commits : early);
+        }
+    }
+    Sleep(400);  // time for a switcher of Windows that must not come
+    KeyboardHook::takeAltTab(nullptr);
+    hook.stop();
+    CHECK((keys == std::vector<WPARAM>{WPARAM(WinTabDetector::Action::SwitchNext), WPARAM(WinTabDetector::Action::SwitchDown)}));
+    CHECK(commits == 1 && early == 0);
+    CHECK(GetForegroundWindow() == front);
+    for (const int vk : {VK_MENU, VK_CONTROL, VK_TAB, VK_DOWN}) CHECK(GetAsyncKeyState(vk) >= 0);
+    DestroyWindow(h);
+}
+
 // A lone Win tap does the same, and Start stays closed.
 TEST(win_tap_becomes_our_search_chord_and_keeps_start_closed) {
     HWND h = CreateWindowExW(0, L"Static", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);

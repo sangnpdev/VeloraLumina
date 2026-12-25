@@ -20,6 +20,8 @@ public:
     static constexpr WORD kBridgeKey = VK_F24;  // modifiers: Ctrl+Alt (Win too when the user holds it)
     static constexpr WORD kDesktopPrevKey = VK_F21, kDesktopNextKey = VK_F22;  // same modifiers: Ctrl+Win+Left / Right
     static constexpr WORD kSearchKey = VK_F20;  // same modifiers: Win+S
+    static constexpr WORD kSwitchKey = VK_F19;  // same modifiers (Shift too while held): Alt was let go in the app switcher
+    static constexpr UINT kMsgSwitch = WM_APP + 47;  // wParam: WinTabDetector::Action
 
     ~KeyboardHook() { stop(); }
     // acceptInjected: tests only; winKeyAlone: a lone Win tap opens the overview. See WinTabDetector.
@@ -32,7 +34,9 @@ public:
     static void takeDesktopKeys(bool on);
     static void takeSearchKey(bool on);  // Win+S likewise
     static void takeSearchTap(bool on);  // a lone Win tap opens the search panel
-    static void sendBridge(WORD key, WORD winUp = 0);  // our chord; its WM_HOTKEY also gives the right to come to the front
+    // Alt+Tab goes to the app switcher: `w` gets kMsgSwitch for every key, and the kSwitchKey chord when Alt is let go. Null: off.
+    static void takeAltTab(HWND w);
+    static void sendBridge(WORD key, WORD modUp = 0);  // our chord; its WM_HOTKEY also gives the right to come to the front
     static void takeCapsLock(bool on);   // CapsLock opens the overview; if it is lit it is switched off first
     bool active() const { return installed_; }
 

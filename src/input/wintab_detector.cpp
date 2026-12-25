@@ -8,7 +8,13 @@ constexpr std::uint32_t kTab = 0x09, kLWin = 0x5B, kRWin = 0x5C;
 constexpr std::uint32_t kCtrl = 0x11, kLCtrl = 0xA2, kRCtrl = 0xA3;
 constexpr std::uint32_t kAlt = 0x12, kLAlt = 0xA4, kRAlt = 0xA5;
 constexpr std::uint32_t kShift = 0x10, kLShift = 0xA0, kRShift = 0xA1;
-constexpr std::uint32_t kLeft = 0x25, kRight = 0x27, kS = 0x53, kCapsLock = 0x14;
+constexpr std::uint32_t kLeft = 0x25, kUp = 0x26, kRight = 0x27, kDown = 0x28, kS = 0x53, kCapsLock = 0x14;
+constexpr std::uint32_t kEsc = 0x1B, kQ = 0x51, kW = 0x57;
+
+bool isAlt(std::uint32_t vk) { return vk == kAlt || vk == kLAlt || vk == kRAlt; }
+bool isModifier(std::uint32_t vk) {
+    return isAlt(vk) || vk == kCtrl || vk == kLCtrl || vk == kRCtrl || vk == kShift || vk == kLShift || vk == kRShift || vk == kLWin || vk == kRWin;
+}
 }  // namespace
 
 void WinTabDetector::syncModifiers(bool ctrl, bool alt, bool shift, bool win) {
@@ -18,8 +24,34 @@ void WinTabDetector::syncModifiers(bool ctrl, bool alt, bool shift, bool win) {
     if (!win) lwin_ = rwin_ = winAlone_ = false;
 }
 
-WinTabDetector::Action WinTabDetector::onKey(const KeyEvent& e, bool desktopKeys, bool searchKey, bool searchTap, bool capsLock) {
+WinTabDetector::Action WinTabDetector::onKey(const KeyEvent& e, bool desktopKeys, bool searchKey, bool searchTap, bool capsLock, bool altTab) {
     if (e.injected && !acceptInjected_) return Action::Pass;
+
+    if (switching_ && !alt_) switching_ = false;  // its key-up went to an elevated window
+    if (e.vk < eaten_.size() && eaten_[e.vk] && (!e.down || !switching_)) {
+        eaten_[e.vk] = e.down;  // still held: its repeats are not for the next app either
+        return Action::Swallow;
+    }
+    if (switching_ && isAlt(e.vk) && !e.down) {
+        switching_ = alt_ = false;
+        return Action::SwitchCommit;
+    }
+    const bool begins = e.vk == kTab && e.down && altTab && alt_ && !ctrl_ && !lwin_ && !rwin_;
+    if (e.down && e.vk < eaten_.size() && (begins || (switching_ && !isModifier(e.vk)))) {
+        switching_ = true;
+        eaten_[e.vk] = true;
+        switch (e.vk) {
+        case kTab: return shift_ ? Action::SwitchPrev : Action::SwitchNext;
+        case kLeft: return Action::SwitchLeft;
+        case kRight: return Action::SwitchRight;
+        case kUp: return Action::SwitchUp;
+        case kDown: return Action::SwitchDown;
+        case kW: return Action::SwitchClose;
+        case kQ: return Action::SwitchQuit;
+        case kEsc: return Action::SwitchCancel;
+        default: return Action::Swallow;  // Alt+letter is not meant for the app below
+        }
+    }
 
     if (e.vk == kLWin || e.vk == kRWin) {
         const bool wasHeld = lwin_ || rwin_;

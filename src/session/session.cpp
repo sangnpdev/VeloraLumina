@@ -1,6 +1,5 @@
 #include "session/session.h"
 
-#include <appmodel.h>
 #include <psapi.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -8,10 +7,6 @@
 #include <shlwapi.h>
 #include <tlhelp32.h>
 #include <wrl/client.h>
-
-#include <propvarutil.h>
-#include <initguid.h> // the keys below are defined in this file
-#include <propkey.h>
 
 #include <algorithm>
 #include <chrono>
@@ -21,6 +16,7 @@
 
 #include "desktop/window_mover.h"
 #include "diagnostics/log.h"
+#include "window/app_identity.h"
 #include "window/window_manager.h"
 
 namespace mc::session {
@@ -55,35 +51,6 @@ std::string hex(const DesktopId& id) {
         s += "0123456789abcdef"[b >> 4];
         s += "0123456789abcdef"[b & 15];
     }
-    return s;
-}
-
-std::wstring processPath(DWORD pid) {
-    const HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!p) return {};
-    wchar_t path[1024];
-    DWORD n = DWORD(std::size(path));
-    const bool ok = QueryFullProcessImageNameW(p, 0, path, &n) != FALSE;
-    CloseHandle(p);
-    return ok ? std::wstring(path, n) : std::wstring();
-}
-
-std::wstring packagedId(DWORD pid) {
-    const HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!p) return {};
-    wchar_t id[APPLICATION_USER_MODEL_ID_MAX_LENGTH];
-    UINT32 n = UINT32(std::size(id));
-    const bool ok = GetApplicationUserModelId(p, &n, id) == ERROR_SUCCESS;
-    CloseHandle(p);
-    return ok ? id : L"";
-}
-
-std::wstring text(IPropertyStore* store, REFPROPERTYKEY key) {
-    PROPVARIANT v;
-    PropVariantInit(&v);
-    std::wstring s;
-    if (SUCCEEDED(store->GetValue(key, &v)) && v.vt == VT_LPWSTR && v.pwszVal) s = v.pwszVal;
-    PropVariantClear(&v);
     return s;
 }
 
@@ -125,9 +92,7 @@ std::map<HWND, std::wstring> explorerFolders() {
 // What the window belongs to and what starts it. Empty file: it cannot be started again.
 App identify(HWND h, const std::map<HWND, std::wstring>& folders) {
     App a;
-    DWORD pid = 0;
-    GetWindowThreadProcessId(h, &pid);
-    const std::wstring exe = processPath(pid);
+    const auto [exe, id, relaunch] = identifyWindow(h);
     if (exe.empty()) return a;
     a.exe = narrow(exe);
     if (const auto f = folders.find(h); f != folders.end()) {
@@ -136,14 +101,6 @@ App identify(HWND h, const std::map<HWND, std::wstring>& folders) {
         if (!f->second.empty()) a.args = "\"" + narrow(f->second) + "\"";
         return a;
     }
-    std::wstring id, relaunch;
-    ComPtr<IPropertyStore> store;
-    if (SUCCEEDED(SHGetPropertyStoreForWindow(h, IID_PPV_ARGS(&store)))) {
-        id = text(store.Get(), PKEY_AppUserModel_ID);
-        relaunch = text(store.Get(), PKEY_AppUserModel_RelaunchCommand);
-    }
-    if (id.find(L'!') == std::wstring::npos)
-        if (const std::wstring packaged = packagedId(pid); !packaged.empty()) id = packaged;
     a.key = narrow(id.empty() ? lower(starterOf(exe)) : id);  // the same after an update into another folder
     if (id.find(L'!') != std::wstring::npos) {
         a.file = narrow(kAppsFolder + id);
@@ -291,19 +248,7 @@ void startApp(const App& a) {
 std::wstring nameOf(const App& a) {
     const std::wstring file = widen(a.file);
     if (a.key.starts_with("folder:")) return L"File Explorer";
-    if (file.starts_with(kAppsFolder)) {
-        ComPtr<IShellItem> item;
-        PWSTR name = nullptr;
-        std::wstring s;
-        if (SUCCEEDED(SHCreateItemFromParsingName(file.c_str(), nullptr, IID_PPV_ARGS(&item))) && SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &name))) s = name;
-        CoTaskMemFree(name);
-        if (!s.empty()) return s;
-    }
-    wchar_t name[128];
-    DWORD n = DWORD(std::size(name));
-    if (SUCCEEDED(AssocQueryStringW(ASSOCF_INIT_BYEXENAME, ASSOCSTR_FRIENDLYAPPNAME, widen(a.exe).c_str(), nullptr, name, &n)) && name[0]) return name;
-    std::wstring stem = PathFindFileNameW(widen(a.exe).c_str());
-    return stem.substr(0, stem.rfind(L'.'));
+    return appName(file.starts_with(kAppsFolder) ? file.substr(std::size(kAppsFolder) - 1) : L"", widen(a.exe));
 }
 
 }  // namespace

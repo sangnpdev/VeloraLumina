@@ -16,6 +16,7 @@
 #include "config/json.h"
 #include "diagnostics/log.h"
 #include "session/session.h"
+#include "window/app_identity.h"
 #include "effects/weather_client.h"
 
 using Microsoft::WRL::ComPtr;
@@ -618,30 +619,10 @@ Picture SearchEngine::makePicture(const Job& job) {
             if (!get(SIIGBF_ICONONLY, job.size)) return p;
         }
     }
-    BITMAP b{};
-    GetObjectW(bmp, sizeof b, &b);
-    BITMAPINFO bi{};
-    bi.bmiHeader = {sizeof(BITMAPINFOHEADER), b.bmWidth, -b.bmHeight, 1, 32, BI_RGB};
-    p.bgra.resize(std::size_t(b.bmWidth) * std::size_t(b.bmHeight) * 4);
-    const HDC dc = GetDC(nullptr);
-    const bool ok = GetDIBits(dc, bmp, 0, UINT(b.bmHeight), p.bgra.data(), &bi, DIB_RGB_COLORS) == b.bmHeight;
-    ReleaseDC(nullptr, dc);
-    DeleteObject(bmp);
-    if (!ok) { p.bgra.clear(); return p; }
-    p.w = b.bmWidth;
-    p.h = b.bmHeight;
-    // The shell hands out premultiplied, straight and alpha-less bitmaps, and does not say which.
-    bool alpha = false, straight = false;
-    for (std::size_t i = 0; i < p.bgra.size(); i += 4) {
-        const BYTE* c = &p.bgra[i];
-        alpha = alpha || c[3];
-        straight = straight || std::max({c[0], c[1], c[2]}) > c[3];
-    }
-    for (std::size_t i = 0; i < p.bgra.size(); i += 4) {
-        BYTE* c = &p.bgra[i];
-        if (!alpha) c[3] = 255;
-        else if (straight) for (int k = 0; k < 3; ++k) c[k] = BYTE(c[k] * c[3] / 255);
-    }
+    auto px = pixelsOf(bmp);
+    p.w = px.w;
+    p.h = px.h;
+    p.bgra = std::move(px.bgra);
     return p;
 }
 

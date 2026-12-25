@@ -49,6 +49,7 @@ enum CtrlId {
     ID_MC_WINKEY_ALONE,
     ID_MC_CAPSLOCK,
     ID_MC_TOUCHPAD,
+    ID_MC_SWITCHER,
     ID_MC_SLIDE_KEYS,
     ID_MC_SEARCH,
     ID_MC_SEARCH_WINKEY,
@@ -871,6 +872,9 @@ void ControlCenterWindow::rebuildScene() {
             addToggleRow(ID_MC_CAPSLOCK, colX + pad, colW - pad * 2, cy,
                          T(L"CapsLock opens overview", L"Nhấn CapsLock để mở tổng quan"),
                          T(L"Shift + CapsLock still switches capitals (needs Take over Win + Tab)", L"Shift + CapsLock vẫn bật/tắt viết hoa (cần bật Thay thế phím Win + Tab)"), cfg.capsLockOverview);
+            addToggleRow(ID_MC_SWITCHER, colX + pad, colW - pad * 2, cy,
+                         T(L"App switcher on Alt + Tab", L"Alt + Tab gom theo ứng dụng"),
+                         T(L"One icon per app, \x2193 for its windows (needs Take over Win + Tab)", L"Mỗi ứng dụng một icon, \x2193 để chọn cửa sổ (cần bật Thay thế phím Win + Tab)"), cfg.appSwitcher);
             addToggleRow(ID_MC_TOUCHPAD, colX + pad, colW - pad * 2, cy,
                          T(L"Touchpad gestures (3 and 4 fingers)", L"Cử chỉ touchpad (3 và 4 ngón)"),
                          T(L"3 up / down: overview, 3 tap: search, 4 left / right: desktops. Set those of Windows to Nothing", L"3 ngón lên / xuống: tổng quan, chạm: tìm kiếm. 4 ngón trái / phải: desktop. Tắt cử chỉ này của Windows"), cfg.touchpadGestures);
@@ -2175,6 +2179,7 @@ void ControlCenterWindow::onClickControl(const Control& c, bool auxClicked) {
     case ID_MC_WINKEY_ALONE:
     case ID_MC_CAPSLOCK:
     case ID_MC_TOUCHPAD:
+    case ID_MC_SWITCHER:
     case ID_MC_SLIDE_KEYS:
     case ID_MC_SEARCH:
     case ID_MC_SEARCH_WINKEY:
@@ -2202,6 +2207,7 @@ void ControlCenterWindow::onClickControl(const Control& c, bool auxClicked) {
                 if (cfg.winKeyAlone) cfg.searchWithWinKey = false;  // one key, one job
             }
             else if (c.id == ID_MC_CAPSLOCK) cfg.capsLockOverview = !cfg.capsLockOverview;
+            else if (c.id == ID_MC_SWITCHER) cfg.appSwitcher = !cfg.appSwitcher;
             else if (c.id == ID_MC_TOUCHPAD) {
                 cfg.touchpadGestures = !cfg.touchpadGestures;
                 if (cfg.touchpadGestures && Touchpad::windowsUsesGestures())  // both would act on the same swipe
