@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(MissionControl VERSION 0.11.3 LANGUAGES CXX RC)
+project(MissionControl VERSION 0.11.4 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
