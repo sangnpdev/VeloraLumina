@@ -2937,6 +2937,17 @@ TEST(search_folds_vietnamese) {
     CHECK(fold(L"\u5831\u544A") == L"\u5831\u544A");
 }
 
+TEST(search_opens_folders_in_arke) {
+    using search::arkeArguments;
+    CHECK(arkeArguments(L"D:\\My Work", false) == L"\"D:\\My Work\"");
+    CHECK(arkeArguments(L"D:", false) == L"\"D:\\\\\"");  // a backslash before the closing quote counts double
+    CHECK(arkeArguments(L"D:", true) == L"\"D:\\\\\"");   // a drive is in no folder
+    CHECK(arkeArguments(L"D:\\a\\b c.txt", true) ==
+          LR"(--api "{\"v\":1,\"cmd\":\"open\",\"new_tab\":true,\"path\":\"D:\\a\",\"select\":[\"b c.txt\"]}")");
+    CHECK(arkeArguments(L"D:\\b.txt", true) ==
+          LR"(--api "{\"v\":1,\"cmd\":\"open\",\"new_tab\":true,\"path\":\"D:\\\\\",\"select\":[\"b.txt\"]}")");
+}
+
 TEST(search_calculates) {
     using search::calculate;
     const auto is = [](const wchar_t* s, double v) { const auto r = calculate(s); return r && std::abs(*r - v) < 1e-9; };

@@ -57,7 +57,7 @@ back or stay off (ADR-010, ADR-011).
 | Action | Input |
 |---|---|
 | Open / close the overview | `Win+Tab` (an extra hotkey can be set in Control Center) |
-| Search *(opt-in)* | `Win+S`; `↑` `↓` choose, `Enter` opens, `Ctrl+Enter` shows the folder, `Ctrl+C` copies the path, `Esc` closes |
+| Search *(opt-in)* | `Win+S`; `↑` `↓` choose, `Enter` opens, `Ctrl+Shift+Enter` runs a program as administrator (Windows asks first), `Ctrl+Enter` shows the folder (in [Arke](https://github.com/Koimsurai/Arke) if it is installed, else in File Explorer), `Ctrl+C` copies the path, `Esc` closes |
 | Filter windows while open | Start typing any letters (`Backspace` / `Esc` to clear, `Enter` to focus) |
 | Switch to a window | Click it, or arrow keys + `Enter` |
 | Leave the overview | `Esc`, click the background, or scroll down |

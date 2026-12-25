@@ -311,4 +311,31 @@ std::wstring quietTerms(std::wstring_view windowsDir) {
     return L" !\"" + std::wstring(windowsDir) + L"\\\" !\\node_modules\\ !\\AppData\\ !\\. !\\ProgramData\\ !\\$Recycle.Bin\\";
 }
 
+namespace {
+// As CommandLineToArgvW reads it back: backslashes count double in front of a quote.
+std::wstring quoted(const std::wstring& arg) {
+    std::wstring out = L"\"";
+    std::size_t slashes = 0;
+    for (const wchar_t c : arg) {
+        if (c == L'"') out.append(slashes + 1, L'\\');
+        slashes = c == L'\\' ? slashes + 1 : 0;
+        out += c;
+    }
+    return out.append(slashes, L'\\') + L'"';
+}
+}  // namespace
+
+std::wstring arkeArguments(const std::wstring& path, bool select) {
+    const auto folder = [](std::wstring p) { return endsWith(p, L":") ? p + L'\\' : p; };  // "C:" alone is not the root
+    const auto json = [](const std::wstring& s) {  // no file name has a quote or a control character
+        std::wstring out = L"\"";
+        for (const wchar_t c : s) out.append(c == L'\\' ? 2 : 1, c);
+        return out + L'"';
+    };
+    const std::size_t cut = path.rfind(L'\\');
+    if (!select || cut == std::wstring::npos || cut + 1 == path.size()) return quoted(folder(path));
+    return L"--api " + quoted(L"{\"v\":1,\"cmd\":\"open\",\"new_tab\":true,\"path\":" + json(folder(path.substr(0, cut))) +
+                              L",\"select\":[" + json(path.substr(cut + 1)) + L"]}");
+}
+
 }  // namespace mc::search

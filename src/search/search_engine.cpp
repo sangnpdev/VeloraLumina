@@ -164,12 +164,11 @@ void SearchEngine::picture(const Item& item, int size, bool thumbnail) {
     SetEvent(picturesWake_);
 }
 
-void SearchEngine::weather(std::wstring place, unsigned id, bool vietnamese) {
+void SearchEngine::weather(std::wstring place, unsigned id) {
     {
         std::lock_guard l(mutex_);
         weatherPlace_ = std::move(place);
         weatherId_ = id;
-        weatherVietnamese_ = vietnamese;
     }
     if (!weather_.joinable()) weather_ = std::thread([this] { runWeather(); });
     SetEvent(weatherWake_);
@@ -202,6 +201,14 @@ bool SearchEngine::webLink(const Item& item) {
     if (item.app()) return item.path.starts_with(L"http://") || item.path.starts_with(L"https://");
     const std::wstring name = fold(item.name);
     return item.kind == Item::Kind::File && (name.ends_with(L".url") || name.ends_with(L".website"));
+}
+
+bool SearchEngine::canElevate(const Item& item) {
+    const std::wstring name = fold(item.app() ? item.path : item.name);
+    const auto ends = [&](std::initializer_list<const wchar_t*> all) { return std::any_of(all.begin(), all.end(), [&](const wchar_t* e) { return name.ends_with(e); }); };
+    if (item.app())  // the id of a program, unless it is the path of a document from the Start menu
+        return name.find(L"://") == std::wstring::npos && !ends({L".url", L".html", L".htm", L".chm", L".pdf", L".txt"});
+    return item.kind == Item::Kind::File && ends({L".exe", L".lnk", L".bat", L".cmd", L".msc"});
 }
 
 std::wstring SearchEngine::everythingExe() {
@@ -630,19 +637,17 @@ void SearchEngine::runWeather() {
     for (;;) {
         std::wstring place;
         unsigned id = 0;
-        bool vietnamese = false;
         {
             std::lock_guard l(mutex_);
             if (quit_) return;
             place = weatherPlace_;
             id = weatherId_;
-            vietnamese = weatherVietnamese_;
         }
         if (id == served) { WaitForSingleObject(weatherWake_, INFINITE); continue; }
         served = id;
         WeatherAnswer a;
         a.id = id;
-        std::wstring path = std::wstring(L"/v1/search?count=1&format=json&language=") + (vietnamese ? L"vi" : L"en") + L"&name=";
+        std::wstring path = L"/v1/search?count=1&format=json&language=en&name=";
         for (const char ch : narrow(place)) {
             const auto c = static_cast<unsigned char>(ch);
             if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) path += wchar_t(c);

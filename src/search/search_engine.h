@@ -66,8 +66,9 @@ public:
     void query(Query q, unsigned id);
     void rest();  // the panel closed: forgets the results
     static bool webLink(const Item& item);  // a .url or .website file, or an app that only opens a web page
+    static bool canElevate(const Item& item);  // a program: "Run as administrator" makes sense
     void picture(const Item& item, int size, bool thumbnail);  // thumbnail: only the last one asked for matters
-    void weather(std::wstring place, unsigned id, bool vietnamese);
+    void weather(std::wstring place, unsigned id);
     void opened(const Item& item);
     void clearHistory();
 
@@ -123,7 +124,6 @@ private:
     std::vector<Picture> done_;
     std::wstring weatherPlace_;
     unsigned weatherId_ = 0;
-    bool weatherVietnamese_ = false;
     WeatherAnswer weatherAnswer_;
 
     // Worker thread only.

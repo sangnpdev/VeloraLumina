@@ -628,7 +628,7 @@ void App::updateDesktopKeys() {
 }
 
 void App::configureSearch() {
-    search_.configure(GetModuleHandleW(nullptr), cfg_.search, cfg_.language == "vi", [this] {
+    search_.configure(GetModuleHandleW(nullptr), cfg_.search, [this] {
         if (state_ == State::Idle && !controlCenter_.isOpen()) trimWorkingSet();
     });
     updateDesktopKeys();
@@ -641,7 +641,7 @@ void App::toggleSearch() {
 }
 
 void App::applyConfigChanges(const AnimationConfig& next) {
-    const bool searchChanged = next.search != cfg_.search || next.language != cfg_.language;
+    const bool searchChanged = next.search != cfg_.search;
     const bool hookChanged = (next.takeoverWinTab != cfg_.takeoverWinTab) || (next.winKeyAlone != cfg_.winKeyAlone);
     const bool hkChanged = (next.hotkey != cfg_.hotkey) || (next.appExposeHotkey != cfg_.appExposeHotkey);
     const bool tileHkChanged = (next.tilingHotkeys != cfg_.tilingHotkeys) || (next.sameAppCycleHotkey != cfg_.sameAppCycleHotkey);
@@ -1830,7 +1830,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DESTROY:
         WTSUnRegisterSessionNotification(overlay_);
         trayFlyout_.close();
-        search_.configure(nullptr, false, false, {});
+        search_.configure(nullptr, false, {});
         decorate_.close();
         controlCenter_.close();
         windowPin_.clearAll();

@@ -17,7 +17,7 @@ public:
     SearchPanel& operator=(const SearchPanel&) = delete;
 
     // on: gets ready; off: frees everything. onClosed: hidden again.
-    void configure(HINSTANCE inst, bool on, bool vietnamese, std::function<void()> onClosed);
+    void configure(HINSTANCE inst, bool on, std::function<void()> onClosed);
     void toggle();
     void hide();
     bool visible() const;

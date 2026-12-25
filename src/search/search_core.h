@@ -60,4 +60,7 @@ int recencyScore(double ageDays);
 std::wstring prefixSearch(const Query& q);
 std::wstring quietTerms(std::wstring_view windowsDir);
 
+// The arguments that make Arke (a file manager) open a folder, or show a file or folder selected in the folder it is in.
+std::wstring arkeArguments(const std::wstring& path, bool select);
+
 }  // namespace mc::search

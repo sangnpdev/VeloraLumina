@@ -52,6 +52,12 @@ app: without it, apps, sums and the weather still work, and the panel says what 
 11. **Web links do not go through the shell in our process.** For `.url` and `.website` files and for apps that are only a web
     page, the shell loads `ieframe.dll`, which creates the Favorites folder again; Controlled Folder Access then reports the app,
     once per run. We read the icon named in the file (or take the browser's), and Explorer opens the file.
+12. **Run as administrator** (Ctrl+Shift+Enter, a button for apps, the "…" menu for files) uses the shell's `runas` verb, so Windows
+    asks the user each time; the app itself never runs elevated. The panel stays open until Windows has its answer: the question
+    comes to the front only if the window that asks is the foreground window.
+13. **Folders open in Arke when it is installed**, otherwise in what Windows uses (File Explorer). Arke is found through the Start
+    menu shortcut it writes at every start, looked up when a folder is opened. `arke.exe "<folder>"` opens a folder;
+    `arke.exe --api` with `open` and `select` shows a file in its folder, in a new tab. If Arke does not start, File Explorer opens.
 
 ## Evidence
 

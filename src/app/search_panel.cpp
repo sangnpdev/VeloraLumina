@@ -8,6 +8,7 @@
 #include <dwmapi.h>
 #include <dwrite.h>
 #include <initguid.h>
+#include <knownfolders.h>
 #include <oleacc.h>
 #include <shellapi.h>
 #include <shellscalingapi.h>
@@ -64,7 +65,10 @@ constexpr double kMargin = 64;     // around the panel, for its shadow
 constexpr double kRadius = 24;
 constexpr anim::SpringParams kSize{520.0, 0.92, 1.0, 0.0}, kAppear{620.0, 0.86, 1.0, 0.0};
 
-enum MenuId { kMenuOpen = 1, kMenuReveal, kMenuCopyPath, kMenuEverything, kMenuForget };
+constexpr UINT kMsgElevated = WM_APP + 70;  // Windows' question about administrator rights was answered
+
+enum class How { Open, Reveal, Admin };
+enum MenuId { kMenuOpen = 1, kMenuAdmin, kMenuReveal, kMenuCopyPath, kMenuEverything, kMenuForget };
 
 struct Colors {
     D2D1_COLOR_F text, dim, line, selection, selectionText, strong, strongText, card, tint, border;
@@ -161,15 +165,34 @@ template <class F> void inShellThread(F f) {
     }).detach();
 }
 
+bool execute(const std::wstring& file, const std::wstring& args, const std::wstring& dir) {
+    SHELLEXECUTEINFOW e{sizeof e};
+    e.fMask = SEE_MASK_NOASYNC;
+    e.lpFile = file.c_str();
+    e.lpParameters = args.empty() ? nullptr : args.c_str();
+    e.lpDirectory = dir.empty() ? nullptr : dir.c_str();
+    e.nShow = SW_SHOWNORMAL;
+    if (ShellExecuteExW(&e)) return true;
+    log::lastError("search: open");
+    return false;
+}
+
 void launch(const std::wstring& file, const std::wstring& args = {}, const std::wstring& dir = {}) {
-    inShellThread([file, args, dir] {
+    inShellThread([file, args, dir] { execute(file, args, dir); });
+}
+
+// Windows asks the user first. It asks in front only while our window is still the foreground window, so the panel stays until then.
+void launchAsAdmin(HWND panel, const std::wstring& file, const std::wstring& dir) {
+    inShellThread([panel, file, dir] {
         SHELLEXECUTEINFOW e{sizeof e};
         e.fMask = SEE_MASK_NOASYNC;
+        e.hwnd = panel;
+        e.lpVerb = L"runas";
         e.lpFile = file.c_str();
-        e.lpParameters = args.empty() ? nullptr : args.c_str();
         e.lpDirectory = dir.empty() ? nullptr : dir.c_str();
         e.nShow = SW_SHOWNORMAL;
-        if (!ShellExecuteExW(&e)) log::lastError("search: open");
+        if (!ShellExecuteExW(&e) && GetLastError() != ERROR_CANCELLED) log::lastError("search: run as administrator");
+        PostMessageW(panel, kMsgElevated, 0, 0);
     });
 }
 
@@ -178,8 +201,33 @@ std::wstring explorerExe() {
     return std::wstring(dir, GetWindowsDirectoryW(dir, MAX_PATH)) + L"\\explorer.exe";
 }
 
+// Arke writes its Start menu shortcut anew at every start, so it names the copy in use. Empty: not installed.
+std::wstring arkeExe() {
+    PWSTR programs = nullptr;
+    const HRESULT found = SHGetKnownFolderPath(FOLDERID_Programs, 0, nullptr, &programs);
+    const std::wstring shortcut = SUCCEEDED(found) ? std::wstring(programs) + L"\\Arke.lnk" : L"";
+    CoTaskMemFree(programs);
+    ComPtr<IShellLinkW> link;
+    ComPtr<IPersistFile> file;
+    wchar_t exe[MAX_PATH]{};
+    if (shortcut.empty() || FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) ||
+        FAILED(link.As(&file)) || FAILED(file->Load(shortcut.c_str(), STGM_READ)) || link->GetPath(exe, MAX_PATH, nullptr, 0) != S_OK ||
+        GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) return {};
+    return exe;
+}
+
+bool inArke(const std::wstring& path, bool select) {
+    const std::wstring exe = arkeExe();
+    return !exe.empty() && execute(exe, search::arkeArguments(path, select), {});
+}
+
+void openFolder(const std::wstring& path) {
+    inShellThread([path] { if (!inArke(path, false)) execute(path, {}, {}); });
+}
+
 void reveal(const std::wstring& path) {
     inShellThread([path] {
+        if (inArke(path, true)) return;
         if (PIDLIST_ABSOLUTE id = ILCreateFromPathW(path.c_str())) {
             SHOpenFolderAndSelectItems(id, 0, nullptr, 0);
             ILFree(id);
@@ -187,13 +235,13 @@ void reveal(const std::wstring& path) {
     });
 }
 
-const wchar_t* weatherText(int code, bool vi) {
-    struct W { int upTo; const wchar_t *en, *vi; };
-    for (const W& w : {W{0, L"Clear", L"Trời quang"}, W{1, L"Mostly clear", L"Ít mây"}, W{2, L"Partly cloudy", L"Có mây"}, W{3, L"Cloudy", L"Nhiều mây"},
-                       W{48, L"Fog", L"Sương mù"}, W{57, L"Drizzle", L"Mưa phùn"}, W{67, L"Rain", L"Mưa"}, W{77, L"Snow", L"Tuyết"},
-                       W{82, L"Showers", L"Mưa rào"}, W{86, L"Snow showers", L"Mưa tuyết"}})
-        if (code <= w.upTo) return vi ? w.vi : w.en;
-    return vi ? L"Dông" : L"Thunderstorm";
+const wchar_t* weatherText(int code) {
+    struct W { int upTo; const wchar_t* text; };
+    for (const W& w : {W{0, L"Clear"}, W{1, L"Mostly clear"}, W{2, L"Partly cloudy"}, W{3, L"Cloudy"},
+                       W{48, L"Fog"}, W{57, L"Drizzle"}, W{67, L"Rain"}, W{77, L"Snow"},
+                       W{82, L"Showers"}, W{86, L"Snow showers"}})
+        if (code <= w.upTo) return w.text;
+    return L"Thunderstorm";
 }
 
 const wchar_t* weatherSymbol(int code) {
@@ -218,7 +266,7 @@ struct SearchPanel::Impl {
     HWND hwnd = nullptr, edit = nullptr, voice = nullptr;
     HWND previous = nullptr;
     HFONT font = nullptr;  // of the edit control
-    bool vi = false, open = false, closing = false, tracking = false, moved = false, dragText = false;
+    bool open = false, closing = false, tracking = false, moved = false, dragText = false;
     std::function<void()> onClosed;
     SearchEngine engine;
     double scale = 1;
@@ -230,7 +278,8 @@ struct SearchPanel::Impl {
     ui::SearchLayout layout;
     int selected = 0;               // calculation, apps, files
     int hot = -1;                   // hovered button (Button)
-    enum Button { kOpen, kReveal, kMore, kAll, kWeatherMore, kWeatherGo };
+    bool elevating = false;
+    enum Button { kOpen, kAdmin, kReveal, kMore, kAll, kWeatherMore, kWeatherGo };
     Rect allRect;                   // "n files" in the heading of the files
     LARGE_INTEGER freq{};
     anim::AnimatedValue width, height, appear;
@@ -263,7 +312,6 @@ struct SearchPanel::Impl {
     Colors colors{};
 
     double px(double d) const { return std::round(d * scale); }
-    const wchar_t* T(const wchar_t* en, const wchar_t* vn) const { return vi ? vn : en; }
     double now() const { LARGE_INTEGER c; QueryPerformanceCounter(&c); return double(c.QuadPart) / double(freq.QuadPart); }
     static bool reduced() { BOOL on = TRUE; SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0); return !on; }
 
@@ -279,10 +327,10 @@ struct SearchPanel::Impl {
         RegisterClassExW(&wc);
         // No redirection bitmap: only the composition tree is seen. The edit control in it works (IME, clipboard, undo, screen
         // readers) but its own drawing goes nowhere; we draw its text.
-        hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP, kPanelClass, T(L"Search", L"Tìm kiếm"), WS_POPUP, 0, 0, 10, 10,
+        hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP, kPanelClass, L"Search", WS_POPUP, 0, 0, 10, 10,
                                nullptr, nullptr, inst, this);
         if (!hwnd) { log::lastError("search: window"); return false; }
-        CreateWindowExW(0, L"STATIC", T(L"Search", L"Tìm kiếm"), WS_CHILD, 0, 0, 1, 1, hwnd, nullptr, inst, nullptr);  // the name of the edit control
+        CreateWindowExW(0, L"STATIC", L"Search", WS_CHILD, 0, 0, 1, 1, hwnd, nullptr, inst, nullptr);  // the name of the edit control
         edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 0, 0, 10, 10, hwnd, nullptr, inst, nullptr);
         voice = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE, 0, 0, 1, 1, hwnd, nullptr, inst, nullptr);
         SendMessageW(edit, EM_LIMITTEXT, 256, 0);
@@ -577,6 +625,7 @@ struct SearchPanel::Impl {
     void hide(bool back) {
         if (!open || closing) return;
         closing = true;
+        elevating = false;
         for (const UINT_PTR t : {kTimerCaret, kTimerPreview, kTimerWeather}) KillTimer(hwnd, t);
         engine.rest();
         ++id;
@@ -645,7 +694,7 @@ struct SearchPanel::Impl {
     void drawBar() {
         DWORD from = 0, to = 0;
         SendMessageW(edit, EM_GETSEL, WPARAM(&from), LPARAM(&to));
-        const std::wstring hint = T(L"Search", L"Tìm kiếm");
+        const std::wstring hint = L"Search";
         const std::wstring& s = text.empty() ? hint : text;
         barText.Reset();
         winrt::check_hresult(dwrite->CreateTextLayout(s.c_str(), UINT32(s.size()), fBar.Get(), 100000.f, float(layout.text.h), &barText));
@@ -798,7 +847,7 @@ struct SearchPanel::Impl {
         std::wstring s;
         if (shown.weather) {
             if (shown.forecast && shown.forecast->state == search::WeatherAnswer::State::Ok)
-                s = shown.forecast->place + L", " + degrees() + L", " + weatherText(shown.forecast->code, vi);
+                s = shown.forecast->place + L", " + degrees() + L", " + weatherText(shown.forecast->code);
         } else if (calcRows() && selected == 0) s = shown.calc;
         else if (const Item* it = itemAt(selected)) s = it->app() ? it->name : it->name + L", " + lastFolder(it->dir);
         else if (!shown.blank()) s = message();
@@ -810,9 +859,9 @@ struct SearchPanel::Impl {
 
     std::wstring message() const {
         switch (shown.answer.engine) {
-        case search::EngineState::Loading: return T(L"Everything is reading its index\u2026", L"Everything đang đọc chỉ mục\u2026");
-        case search::EngineState::Missing: return T(L"Files need Everything (voidtools.com). Click here to get it.", L"Tìm tệp cần Everything (voidtools.com). Bấm vào đây để tải.");
-        default: return shown.answer.done ? T(L"Nothing found", L"Không tìm thấy") : L"";
+        case search::EngineState::Loading: return L"Everything is reading its index\u2026";
+        case search::EngineState::Missing: return L"Files need Everything (voidtools.com). Click here to get it.";
+        default: return shown.answer.done ? L"Nothing found" : L"";
         }
     }
 
@@ -830,8 +879,8 @@ struct SearchPanel::Impl {
         };
         const LONGLONG ago = day(n) - day(st);
         wchar_t buf[80]{}, clock[40]{};
-        if (ago == 0) wcscpy_s(buf, T(L"Today", L"Hôm nay"));
-        else if (ago == 1) wcscpy_s(buf, T(L"Yesterday", L"Hôm qua"));
+        if (ago == 0) wcscpy_s(buf, L"Today");
+        else if (ago == 1) wcscpy_s(buf, L"Yesterday");
         else GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &st, nullptr, buf, 80, nullptr);
         if (!time) return buf;
         GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &st, nullptr, clock, 40);
@@ -926,15 +975,15 @@ struct SearchPanel::Impl {
             say(dc, b, shown.query.text + (shown.query.text.back() == L'=' ? L"" : L" ="), fCalc.Get(), {x, r.y + px(9), w, px(22)}, colors.dim);
             say(dc, b, shown.calc, fBig.Get(), {x, r.y + px(30), w, px(42)}, on ? colors.selectionText : colors.text);
         }
-        if (!layout.appsHead.empty()) say(dc, b, T(L"Apps", L"Ứng dụng"), fHead.Get(), layout.appsHead, colors.dim);
+        if (!layout.appsHead.empty()) say(dc, b, L"Apps", fHead.Get(), layout.appsHead, colors.dim);
         if (!layout.filesHead.empty()) {
             const Rect& r = layout.filesHead;
-            say(dc, b, T(L"Files", L"Tệp"), fHead.Get(), r, colors.dim);
+            say(dc, b, L"Files", fHead.Get(), r, colors.dim);
             if (shown.answer.total > DWORD(layout.files)) {
                 wchar_t n[32]{};
-                const NUMBERFMTW nf{0, 0, 3, const_cast<LPWSTR>(vi ? L"," : L"."), const_cast<LPWSTR>(vi ? L"." : L","), 1};
+                const NUMBERFMTW nf{0, 0, 3, const_cast<LPWSTR>(L"."), const_cast<LPWSTR>(L","), 1};
                 GetNumberFormatEx(LOCALE_NAME_INVARIANT, 0, std::to_wstring(shown.answer.total).c_str(), &nf, n, 32);
-                const std::wstring s = std::wstring(T(L"All ", L"Tất cả ")) + n + L"  \u203A";
+                const std::wstring s = std::wstring(L"All ") + n + L"  \u203A";
                 const double w = textWidth(s, fSmall.Get());
                 allRect = {r.right() - w, r.y, w, r.h};
                 say(dc, b, s, fSmall.Get(), allRect, hot == kAll ? colors.text : colors.dim);
@@ -983,13 +1032,13 @@ struct SearchPanel::Impl {
             say(dc, b, value, fSmall.Get(), {layout.paneFacts.x + labelW, y, layout.paneFacts.w - labelW, h}, colors.text, DWRITE_TEXT_ALIGNMENT_LEADING, path);
             y += h;
         };
-        if (it->app()) fact(T(L"Kind", L"Loại"), T(L"App", L"Ứng dụng"));
+        if (it->app()) fact(L"Kind", L"App");
         else {
-            fact(T(L"Location", L"Vị trí"), it->dir, true);
-            fact(T(L"Modified", L"Sửa đổi"), dayText(it->modified, true));
+            fact(L"Location", it->dir, true);
+            fact(L"Modified", dayText(it->modified, true));
             wchar_t size[40]{};
             if (it->kind == Item::Kind::File && it->modified.dwHighDateTime) StrFormatByteSizeW(LONGLONG(it->size), size, 40);
-            fact(T(L"Size", L"Kích thước"), size);
+            fact(L"Size", size);
         }
         b->SetColor(colors.line);
         dc->FillRectangle({float(layout.thumb.x), float(layout.thumb.y - px(8)), float(layout.thumb.right()), float(layout.thumb.y - px(8)) + lineW}, b);
@@ -1010,9 +1059,12 @@ struct SearchPanel::Impl {
                 dc->DrawRoundedRectangle(toRr({r.x - .5, r.y - .5, r.w + 1, r.h + 1}, px(8)), b, 1.f);
             }
         }
-        button(dc, b, kOpen, layout.open, T(L"Open", L"Mở"), false, true);
-        if (it->app()) return;
-        button(dc, b, kReveal, layout.reveal, T(L"Show in Explorer", L"Hiện trong Explorer"), false, false);
+        button(dc, b, kOpen, layout.open, L"Open", false, true);
+        if (it->app()) {
+            if (SearchEngine::canElevate(*it)) button(dc, b, kAdmin, adminRect(), L"Run as administrator", false, false);
+            return;
+        }
+        button(dc, b, kReveal, layout.reveal, L"Show in folder", false, false);
         button(dc, b, kMore, layout.more, L"\uE712", true, false);
     }
 
@@ -1025,9 +1077,9 @@ struct SearchPanel::Impl {
         using State = search::WeatherAnswer::State;
         const auto& f = shown.forecast;
         if (!f || f->state != State::Ok) {
-            const wchar_t* s = !f ? T(L"Looking up the weather\u2026", L"Đang tra thời tiết\u2026")
-                             : f->state == State::NotFound ? T(L"No place of that name", L"Không có nơi nào tên như vậy")
-                                                           : T(L"The weather service does not answer", L"Không kết nối được dịch vụ thời tiết");
+            const wchar_t* s = !f ? L"Looking up the weather\u2026"
+                             : f->state == State::NotFound ? L"No place of that name"
+                                                           : L"The weather service does not answer";
             say(dc, b, s, fCalc.Get(), r, colors.dim, DWRITE_TEXT_ALIGNMENT_CENTER);
         } else {
             b->SetColor(colors.text);
@@ -1041,8 +1093,8 @@ struct SearchPanel::Impl {
             const double w = textWidth(deg, fTemp.Get());
             say(dc, b, deg, fTemp.Get(), {x, r.y + px(42), w + px(4), px(64)}, colors.text);
             const double x2 = x + w + px(24);
-            say(dc, b, weatherText(f->code, vi), fApp.Get(), {x2, r.y + px(52), r.right() - x2 - px(12), px(22)}, colors.text);
-            say(dc, b, T(L"Now", L"Hiện tại"), fCalc.Get(), {x2, r.y + px(75), r.right() - x2 - px(12), px(20)}, colors.dim);
+            say(dc, b, weatherText(f->code), fApp.Get(), {x2, r.y + px(52), r.right() - x2 - px(12), px(22)}, colors.text);
+            say(dc, b, L"Now", fCalc.Get(), {x2, r.y + px(75), r.right() - x2 - px(12), px(20)}, colors.dim);
         }
         const Rect& g = layout.weatherFooter;
         glyph(dc, b, L"\uE774", {g.x, g.y, px(18), g.h}, colors.dim);
@@ -1077,7 +1129,10 @@ struct SearchPanel::Impl {
     // ---------- actions ----------
     void openWeb(const std::wstring& url) { launch(url); hide(false); }
 
-    void act(bool folderInstead) {
+    Rect adminRect() const { return {layout.reveal.x, layout.reveal.y, layout.more.right() - layout.reveal.x, layout.reveal.h}; }
+
+    void act(How how) {
+        if (elevating) return;
         if (shown.weather) {
             std::wstring q;
             for (const wchar_t c : text) { if (c == L' ') q += L'+'; else if (!wcschr(L"&#%+?\"", c)) q += c; }
@@ -1092,9 +1147,15 @@ struct SearchPanel::Impl {
         }
         const Item item = *it;
         engine.opened(item);
+        if (how == How::Admin && SearchEngine::canElevate(item)) {
+            elevating = true;
+            launchAsAdmin(hwnd, (item.app() ? L"shell:AppsFolder\\" : L"") + item.path, item.dir);
+            return;
+        }
         if (item.app()) launch(SearchEngine::webLink(item) ? item.path : L"shell:AppsFolder\\" + item.path);
-        else if (folderInstead) reveal(item.path);
+        else if (how == How::Reveal) reveal(item.path);
         else if (SearchEngine::webLink(item)) launch(explorerExe(), L"\"" + item.path + L"\"");  // see webLinkIcon in search_engine.cpp
+        else if (item.kind == Item::Kind::Folder) openFolder(item.path);
         else launch(item.path, {}, item.dir);
         hide(false);
     }
@@ -1106,7 +1167,7 @@ struct SearchPanel::Impl {
     void copy() {
         if (shown.weather) {
             if (shown.forecast && shown.forecast->state == search::WeatherAnswer::State::Ok)
-                setClipboard(hwnd, shown.forecast->place + L": " + degrees() + L"C, " + weatherText(shown.forecast->code, vi));
+                setClipboard(hwnd, shown.forecast->place + L": " + degrees() + L"C, " + weatherText(shown.forecast->code));
         } else if (calcRows() && selected == 0) setClipboard(hwnd, shown.calc);
         else if (const Item* it = itemAt(selected)) setClipboard(hwnd, it->app() ? it->name : it->path);
     }
@@ -1123,25 +1184,27 @@ struct SearchPanel::Impl {
         const HMENU m = CreatePopupMenu();
         const Item* it = itemAt(selected);
         const bool file = it && !it->app();
-        const auto add = [&](UINT cmd, const wchar_t* en, const wchar_t* vn) { AppendMenuW(m, MF_STRING, cmd, T(en, vn)); };
+        const auto add = [&](UINT cmd, const wchar_t* label) { AppendMenuW(m, MF_STRING, cmd, label); };
         if (shown.weather) {
-            add(kMenuOpen, L"Open in the browser\tEnter", L"Mở trong trình duyệt\tEnter");
-            add(kMenuCopyPath, L"Copy\tCtrl+C", L"Sao chép\tCtrl+C");
+            add(kMenuOpen, L"Open in the browser\tEnter");
+            add(kMenuCopyPath, L"Copy\tCtrl+C");
         } else {
-            add(kMenuOpen, L"Open\tEnter", L"Mở\tEnter");
-            if (file) add(kMenuReveal, L"Show in Explorer\tCtrl+Enter", L"Hiện trong Explorer\tCtrl+Enter");
-            if (file) add(kMenuCopyPath, L"Copy path\tCtrl+C", L"Sao chép đường dẫn\tCtrl+C");
+            add(kMenuOpen, L"Open\tEnter");
+            if (it && SearchEngine::canElevate(*it)) add(kMenuAdmin, L"Run as administrator\tCtrl+Shift+Enter");
+            if (file) add(kMenuReveal, L"Show in folder\tCtrl+Enter");
+            if (file) add(kMenuCopyPath, L"Copy path\tCtrl+C");
             AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-            add(kMenuEverything, L"Search in Everything", L"Tìm trong Everything");
-            add(kMenuForget, L"Forget what I opened", L"Xóa lịch sử đã mở");
+            add(kMenuEverything, L"Search in Everything");
+            add(kMenuForget, L"Forget what I opened");
         }
         POINT p{LONG(at.right()), LONG(at.bottom() + px(4))};
         toScreen(p);
         const int cmd = TrackPopupMenuEx(m, TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_TOPALIGN, p.x, p.y, hwnd, nullptr);
         DestroyMenu(m);
         if (!open || closing) return;
-        if (cmd == kMenuOpen) act(false);
-        else if (cmd == kMenuReveal) act(true);
+        if (cmd == kMenuOpen) act(How::Open);
+        else if (cmd == kMenuAdmin) act(How::Admin);
+        else if (cmd == kMenuReveal) act(How::Reveal);
         else if (cmd == kMenuCopyPath) copy();
         else if (cmd == kMenuEverything) openEverything();
         else if (cmd == kMenuForget) engine.clearHistory();
@@ -1157,7 +1220,7 @@ struct SearchPanel::Impl {
         const Item* it = layout.wide ? itemAt(selected) : nullptr;
         if (!it) return -1;
         if (layout.open.contains(x, y)) return kOpen;
-        if (it->app()) return -1;
+        if (it->app()) return SearchEngine::canElevate(*it) && adminRect().contains(x, y) ? kAdmin : -1;
         return layout.reveal.contains(x, y) ? kReveal : layout.more.contains(x, y) ? kMore : -1;
     }
 
@@ -1204,8 +1267,9 @@ struct SearchPanel::Impl {
             return;
         }
         switch (buttonAt(x, y)) {
-        case kOpen: case kWeatherGo: act(false); return;
-        case kReveal: act(true); return;
+        case kOpen: case kWeatherGo: act(How::Open); return;
+        case kAdmin: act(How::Admin); return;
+        case kReveal: act(How::Reveal); return;
         case kMore: menu(layout.more); return;
         case kWeatherMore: menu(layout.weatherMore); return;
         case kAll: openEverything(); return;
@@ -1216,7 +1280,7 @@ struct SearchPanel::Impl {
         const bool again = row == selected && msg == WM_LBUTTONDBLCLK;
         moved = true;
         if (row != selected) choose(row);
-        if (again || !layout.wide) act(false);  // the wide panel has a preview: the first click only shows it
+        if (again || !layout.wide) act(How::Open);  // the wide panel has a preview: the first click only shows it
     }
 
     void setHot(int b) {
@@ -1242,7 +1306,7 @@ struct SearchPanel::Impl {
         const bool ctrl = GetKeyState(VK_CONTROL) < 0;
         switch (vk) {
         case VK_ESCAPE: hide(true); return true;
-        case VK_RETURN: act(ctrl); return true;
+        case VK_RETURN: act(!ctrl ? How::Open : GetKeyState(VK_SHIFT) < 0 ? How::Admin : How::Reveal); return true;
         case VK_TAB: return true;
         case VK_UP: case VK_DOWN:
             if (rowCount() > 0) { moved = true; choose(selected + (vk == VK_UP ? -1 : 1)); }
@@ -1293,6 +1357,9 @@ struct SearchPanel::Impl {
         case frame_pacer::kMsgFrame: step(); return 0;
         case SearchEngine::kMsgAnswer: onAnswer(); return 0;
         case SearchEngine::kMsgPicture: onPictures(); return 0;
+        case kMsgElevated:
+            if (elevating) hide(false);
+            return 0;
         case SearchEngine::kMsgWeather: {
             auto a = engine.takeWeather();
             if (open && !closing && shown.weather && a.id == id) { shown.forecast = std::move(a); choose(0); }
@@ -1310,7 +1377,7 @@ struct SearchPanel::Impl {
             if (wp == kTimerCaret) { if (caret) caret.Opacity(caret.Opacity() > .5f ? 0.f : 1.f); return 0; }
             KillTimer(hwnd, wp);
             if (wp == kTimerPreview) { if (const Item* it = itemAt(selected)) engine.picture(*it, int(px(320)), true); }
-            else if (wp == kTimerWeather) engine.weather(weatherPlace, id, vi);
+            else if (wp == kTimerWeather) engine.weather(weatherPlace, id);
             return 0;
         case WM_MOUSEMOVE: case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_LBUTTONDBLCLK:
             if (open && !closing) mouse(msg, lp);
@@ -1332,16 +1399,15 @@ struct SearchPanel::Impl {
 SearchPanel::SearchPanel() = default;
 SearchPanel::~SearchPanel() { if (impl_) impl_->destroy(); }
 
-void SearchPanel::configure(HINSTANCE inst, bool on, bool vietnamese, std::function<void()> onClosed) {
+void SearchPanel::configure(HINSTANCE inst, bool on, std::function<void()> onClosed) {
     if (!on) {
         if (impl_) impl_->destroy();
         impl_.reset();
         return;
     }
-    if (impl_) { impl_->vi = vietnamese; return; }
+    if (impl_) return;
     impl_ = std::make_unique<Impl>();
     impl_->inst = inst;
-    impl_->vi = vietnamese;
     impl_->onClosed = std::move(onClosed);
     if (impl_->create()) return;
     impl_->destroy();
