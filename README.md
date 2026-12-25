@@ -110,7 +110,7 @@ Useful `integration` keys:
 | `slideDesktopKeys` | `false` | `true`: `Ctrl+Win+←` / `→` slide the windows at once instead of Windows' own animation (needs `takeoverWinTab`) |
 | `search` | `false` | `true`: `Win+S` opens the search panel instead of Windows Search (needs `takeoverWinTab`; files need Everything) |
 | `searchWithWinKey` | `false` | `true`: a tap of Win alone opens the search panel too (needs `search`; goes before `winKeyAlone`). Start still opens by click or `Ctrl+Esc` |
-| `hotkey` | `""` (off) | Optional always-on hotkey: Ctrl, Alt, Shift, Win + A–Z, 0–9, F1–F24, Space or an arrow |
+| `hotkey` | `""` (off) | Optional always-on hotkey: Ctrl, Alt, Shift, Win + A–Z, 0–9, F1–F24, Space or an arrow; or `Pause` alone |
 | `appExposeHotkey` | `Ctrl+Shift+Alt+Down` | App Exposé chord; press it again to close |
 | `moveBetweenDesktops` | `true` | Drag windows between desktops (build 26200 only) |
 | `compositionThumbnails` | `true` | `false` uses plain DWM thumbnails everywhere |

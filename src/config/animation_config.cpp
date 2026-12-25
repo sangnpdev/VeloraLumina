@@ -117,7 +117,7 @@ private:
 bool parseHotkey(std::string_view text, Hotkey& out) {
     // Virtual-key codes from WinUser.h, duplicated so this module stays free of <windows.h>.
     constexpr unsigned kAlt = 1, kCtrl = 2, kShift = 4, kWin = 8;
-    constexpr unsigned kSpace = 0x20, kLeft = 0x25, kUp = 0x26, kRight = 0x27, kDown = 0x28, kF1 = 0x70;
+    constexpr unsigned kSpace = 0x20, kLeft = 0x25, kUp = 0x26, kRight = 0x27, kDown = 0x28, kF1 = 0x70, kPause = 0x13;
     Hotkey h;
     bool haveKey = false;
     while (!text.empty()) {
@@ -136,6 +136,7 @@ bool parseHotkey(std::string_view text, Hotkey& out) {
         else if (part == "UP") vk = kUp;
         else if (part == "RIGHT") vk = kRight;
         else if (part == "DOWN") vk = kDown;
+        else if (part == "PAUSE") vk = kPause;
         else if (part.size() == 1 && ((part[0] >= 'A' && part[0] <= 'Z') || (part[0] >= '0' && part[0] <= '9'))) vk = unsigned(part[0]);
         else if (part.size() >= 2 && part.size() <= 3 && part[0] == 'F' && part[1] >= '1' && part[1] <= '9' &&
                  (part.size() == 2 || (part[2] >= '0' && part[2] <= '9'))) {
@@ -152,21 +153,22 @@ bool parseHotkey(std::string_view text, Hotkey& out) {
             haveKey = true;
         }
     }
-    if (!haveKey || h.mods == 0) return false;
+    if (!haveKey || (h.mods == 0 && h.vk != kPause)) return false;  // no other key may be taken from every app
     out = h;
     return true;
 }
 
 std::string formatHotkey(const Hotkey& hk) {
     constexpr unsigned kAlt = 1, kCtrl = 2, kShift = 4, kWin = 8;
-    constexpr unsigned kSpace = 0x20, kLeft = 0x25, kUp = 0x26, kRight = 0x27, kDown = 0x28, kF1 = 0x70;
-    if (hk.mods == 0) return {};
+    constexpr unsigned kSpace = 0x20, kLeft = 0x25, kUp = 0x26, kRight = 0x27, kDown = 0x28, kF1 = 0x70, kPause = 0x13;
+    if (hk.mods == 0 && hk.vk != kPause) return {};
     std::string key;
     if (hk.vk == kSpace) key = "Space";
     else if (hk.vk == kLeft) key = "Left";
     else if (hk.vk == kUp) key = "Up";
     else if (hk.vk == kRight) key = "Right";
     else if (hk.vk == kDown) key = "Down";
+    else if (hk.vk == kPause) key = "Pause";
     else if ((hk.vk >= 'A' && hk.vk <= 'Z') || (hk.vk >= '0' && hk.vk <= '9')) key.push_back(char(hk.vk));
     else if (hk.vk >= kF1 && hk.vk < kF1 + 24) key = "F" + std::to_string(hk.vk - kF1 + 1);
     else return {};

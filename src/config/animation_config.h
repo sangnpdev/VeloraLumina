@@ -95,7 +95,7 @@ struct Hotkey {
     unsigned mods = 0, vk = 0;
 };
 // "Ctrl+Alt+Space", "Ctrl+Shift+Alt+M", "Win+Alt+F12": modifiers Ctrl, Alt, Shift, Win (any order, case-insensitive) and
-// exactly one key: A-Z, 0-9, F1-F24, Space, Up, Down, Left, Right. At least one modifier. False when malformed.
+// exactly one key: A-Z, 0-9, F1-F24, Space, Up, Down, Left, Right, Pause. At least one modifier, except for Pause. False when malformed.
 bool parseHotkey(std::string_view text, Hotkey& out);
 // Formats a validated chord back into canonical text (e.g. "Ctrl+Alt+Space"). Empty if unsupported/invalid.
 std::string formatHotkey(const Hotkey& hk);

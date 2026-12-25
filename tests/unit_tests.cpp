@@ -1170,6 +1170,7 @@ TEST(hotkey_parsing) {
     CHECK(parseHotkey("Ctrl+Alt+F24", h) && h.vk == 0x87);
     CHECK(parseHotkey("Win+Ctrl+Up", h) && h.vk == 0x26);
     CHECK(parseHotkey("Ctrl+7", h) && h.vk == '7');
+    CHECK(parseHotkey("pause", h) && h.mods == 0 && h.vk == 0x13);  // the one key that works alone
     for (const char* bad : {"", "Space", "Ctrl+Alt", "Ctrl+Ctrl+M", "Ctrl+M+N", "Ctrl++M", "Ctrl+M+", "+M", "Ctrl+F25", "Ctrl+F0", "Ctrl+Enter", "Ctrl+MM"})
         CHECK(!parseHotkey(bad, h));
 
@@ -2838,6 +2839,7 @@ TEST(animation_config_serialize_roundtrip) {
     CHECK(parseHotkey("Win+Alt+F12", parsed));
     CHECK(formatHotkey(parsed) == "Alt+Win+F12");
     CHECK(formatHotkey({0, 'A'}).empty());
+    CHECK(formatHotkey({0, 0x13}) == "Pause" && formatHotkey({1, 0x13}) == "Alt+Pause");
 
     // Type-to-Filter multi-token matching
     CHECK(ui::matchesWindowSearch(L"Visual Studio Code - app.cpp", L""));
