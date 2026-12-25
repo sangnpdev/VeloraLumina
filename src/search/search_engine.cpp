@@ -3,6 +3,7 @@
 #include <knownfolders.h>
 #include <objbase.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
 
@@ -195,6 +196,12 @@ std::wstring SearchEngine::iconKey(const Item& item) {
     for (const wchar_t* own : {L".exe", L".lnk", L".url", L".ico", L".cur", L".ani", L".scr", L".msc", L".appref-ms"})
         if (ext == own) return item.path;
     return ext;
+}
+
+bool SearchEngine::webLink(const Item& item) {
+    if (item.app()) return item.path.starts_with(L"http://") || item.path.starts_with(L"https://");
+    const std::wstring name = fold(item.name);
+    return item.kind == Item::Kind::File && (name.ends_with(L".url") || name.ends_with(L".website"));
 }
 
 std::wstring SearchEngine::everythingExe() {
@@ -536,27 +543,58 @@ void SearchEngine::loadApps() {
     PostMessageW(window_, kApps, 0, 0);
 }
 
+// The shell's own icon handler for web links (ieframe.dll) creates the Favorites folder again each time, in our process, and
+// Controlled Folder Access then reports us. So: the icon the file names, or the one of the browser.
+static HBITMAP webLinkIcon(const Item& item, int size) {
+    wchar_t file[MAX_PATH] = L"";
+    int index = 0;
+    HICON icon = nullptr;
+    if (!item.app()) {
+        wchar_t raw[MAX_PATH];
+        GetPrivateProfileStringW(L"InternetShortcut", L"IconFile", L"", raw, MAX_PATH, item.path.c_str());
+        index = int(GetPrivateProfileIntW(L"InternetShortcut", L"IconIndex", 0, item.path.c_str()));
+        if (!ExpandEnvironmentStringsW(raw, file, MAX_PATH)) file[0] = 0;
+    }
+    // Only a path on a drive: an icon on a server would make us connect to it.
+    if (!file[0] || file[1] != L':' || SHDefExtractIconW(file, index, 0, &icon, nullptr, UINT(size)) != S_OK) {
+        DWORD n = MAX_PATH;
+        if (FAILED(AssocQueryStringW(ASSOCF_IS_PROTOCOL, ASSOCSTR_DEFAULTICON, L"https", nullptr, file, &n))) return nullptr;
+        index = PathParseIconLocationW(file);
+        if (SHDefExtractIconW(file, index, 0, &icon, nullptr, UINT(size)) != S_OK) return nullptr;
+    }
+    ICONINFO info{};
+    if (GetIconInfo(icon, &info)) DeleteObject(info.hbmMask);
+    DestroyIcon(icon);
+    return info.hbmColor;
+}
+
 Picture SearchEngine::makePicture(const Job& job) {
     Picture p;
     p.key = job.thumbnail ? historyId(job.item) : iconKey(job.item);
     p.thumbnail = job.thumbnail;
-    ComPtr<IShellItemImageFactory> image;
-    const std::wstring path = (job.item.app() ? L"shell:AppsFolder\\" : L"") + job.item.path;
-    if (FAILED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&image)))) return p;
-    SIIGBF flags = job.thumbnail && job.item.kind == Item::Kind::File ? SIIGBF_THUMBNAILONLY : SIIGBF_ICONONLY;
-    p.icon = flags == SIIGBF_ICONONLY;
-    if (job.thumbnail && !job.item.app()) {
-        // A picture of a file that is only in the cloud would download it.
-        const DWORD a = GetFileAttributesW(job.item.path.c_str());
-        if (a != INVALID_FILE_ATTRIBUTES && a & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN))
-            flags |= SIIGBF_INCACHEONLY;
-    }
     HBITMAP bmp = nullptr;
-    const auto get = [&](SIIGBF how, int size) { return SUCCEEDED(image->GetImage({size, size}, how, &bmp)) && bmp; };
-    if (!get(flags, job.size)) {
-        if (!job.thumbnail || p.icon) return p;
+    if (webLink(job.item)) {
         p.icon = true;
-        if (!get(SIIGBF_ICONONLY, job.size)) return p;
+        bmp = webLinkIcon(job.item, job.size);
+        if (!bmp) return p;
+    } else {
+        ComPtr<IShellItemImageFactory> image;
+        const std::wstring path = (job.item.app() ? L"shell:AppsFolder\\" : L"") + job.item.path;
+        if (FAILED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&image)))) return p;
+        SIIGBF flags = job.thumbnail && job.item.kind == Item::Kind::File ? SIIGBF_THUMBNAILONLY : SIIGBF_ICONONLY;
+        p.icon = flags == SIIGBF_ICONONLY;
+        if (job.thumbnail && !job.item.app()) {
+            // A picture of a file that is only in the cloud would download it.
+            const DWORD a = GetFileAttributesW(job.item.path.c_str());
+            if (a != INVALID_FILE_ATTRIBUTES && a & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN))
+                flags |= SIIGBF_INCACHEONLY;
+        }
+        const auto get = [&](SIIGBF how, int size) { return SUCCEEDED(image->GetImage({size, size}, how, &bmp)) && bmp; };
+        if (!get(flags, job.size)) {
+            if (!job.thumbnail || p.icon) return p;
+            p.icon = true;
+            if (!get(SIIGBF_ICONONLY, job.size)) return p;
+        }
     }
     BITMAP b{};
     GetObjectW(bmp, sizeof b, &b);

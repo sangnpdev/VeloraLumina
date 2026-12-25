@@ -65,6 +65,7 @@ public:
 
     void query(Query q, unsigned id);
     void rest();  // the panel closed: forgets the results
+    static bool webLink(const Item& item);  // a .url or .website file, or an app that only opens a web page
     void picture(const Item& item, int size, bool thumbnail);  // thumbnail: only the last one asked for matters
     void weather(std::wstring place, unsigned id, bool vietnamese);
     void opened(const Item& item);

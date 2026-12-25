@@ -49,6 +49,9 @@ app: without it, apps, sums and the weather still work, and the panel says what 
    browser. No other text leaves the computer.
 10. **What was opened is remembered** in `search-history.txt` (300 entries: how often, the last day, the path). What was typed is
     not. The "…" menu clears it.
+11. **Web links do not go through the shell in our process.** For `.url` and `.website` files and for apps that are only a web
+    page, the shell loads `ieframe.dll`, which creates the Favorites folder again; Controlled Folder Access then reports the app,
+    once per run. We read the icon named in the file (or take the browser's), and Explorer opens the file.
 
 ## Evidence
 

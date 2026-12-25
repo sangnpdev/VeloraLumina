@@ -984,6 +984,52 @@ TEST(search_finds_files_and_apps) {
     DestroyWindow(box);
 }
 
+// The shell's icon handler for web links writes to the Favorites folder from our process, and Controlled Folder Access blocks it.
+TEST(web_link_icons_do_not_load_internet_explorer) {
+    using namespace mc::search;
+    CHECK(!GetModuleHandleW(L"ieframe.dll"));
+    wchar_t temp[MAX_PATH];
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring base = temp + (L"velora web link " + std::to_wstring(GetCurrentProcessId()));
+    const std::wstring plain = base + L".url", own = base + L" own.URL";
+    WritePrivateProfileStringW(L"InternetShortcut", L"URL", L"https://example.com/", plain.c_str());
+    WritePrivateProfileStringW(L"InternetShortcut", L"URL", L"https://example.com/", own.c_str());
+    WritePrivateProfileStringW(L"InternetShortcut", L"IconFile", L"%SystemRoot%\\System32\\charmap.exe", own.c_str());
+    WritePrivateProfileStringW(L"InternetShortcut", L"IconIndex", L"0", own.c_str());
+
+    const HWND box = CreateWindowExW(0, L"Static", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    SearchEngine engine;
+    CHECK(engine.start(box));
+    const auto item = [](Item::Kind kind, const std::wstring& path) {
+        Item i;
+        i.kind = kind;
+        i.path = path;
+        i.name = path.substr(path.rfind(L'\\') + 1);
+        return i;
+    };
+    std::vector<Picture> got;
+    const auto ask = [&](const Item& i, bool thumbnail) {
+        engine.picture(i, 48, thumbnail);
+        const std::size_t before = got.size();
+        for (const ULONGLONG end = GetTickCount64() + 5000; GetTickCount64() < end && got.size() == before;) {
+            pump(20);
+            for (Picture& p : engine.takePictures()) got.push_back(std::move(p));
+        }
+    };
+    ask(item(Item::Kind::File, plain), false);
+    ask(item(Item::Kind::File, plain), true);
+    ask(item(Item::Kind::App, L"https://example.com/"), false);
+    ask(item(Item::Kind::File, own), false);
+    CHECK(got.size() == 4);
+    for (const Picture& p : got) CHECK(p.w > 0 && !p.bgra.empty());
+    CHECK(got.size() == 4 && got[0].bgra == got[2].bgra && got[0].bgra != got[3].bgra);  // the browser's icon, and the file's own
+    CHECK(!GetModuleHandleW(L"ieframe.dll"));
+    engine.stop();
+    DestroyWindow(box);
+    DeleteFileW(plain.c_str());
+    DeleteFileW(own.c_str());
+}
+
 // Writes the real HKCU Run entry for a moment and restores whatever was there before.
 TEST(autostart_enable_disable_roundtrip) {
     constexpr wchar_t kRun[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";

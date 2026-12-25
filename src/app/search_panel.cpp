@@ -173,6 +173,11 @@ void launch(const std::wstring& file, const std::wstring& args = {}, const std::
     });
 }
 
+std::wstring explorerExe() {
+    wchar_t dir[MAX_PATH];
+    return std::wstring(dir, GetWindowsDirectoryW(dir, MAX_PATH)) + L"\\explorer.exe";
+}
+
 void reveal(const std::wstring& path) {
     inShellThread([path] {
         if (PIDLIST_ABSOLUTE id = ILCreateFromPathW(path.c_str())) {
@@ -1087,8 +1092,9 @@ struct SearchPanel::Impl {
         }
         const Item item = *it;
         engine.opened(item);
-        if (item.app()) launch(L"shell:AppsFolder\\" + item.path);
+        if (item.app()) launch(SearchEngine::webLink(item) ? item.path : L"shell:AppsFolder\\" + item.path);
         else if (folderInstead) reveal(item.path);
+        else if (SearchEngine::webLink(item)) launch(explorerExe(), L"\"" + item.path + L"\"");  // see webLinkIcon in search_engine.cpp
         else launch(item.path, {}, item.dir);
         hide(false);
     }
