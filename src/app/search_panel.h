@@ -16,8 +16,8 @@ public:
     SearchPanel(const SearchPanel&) = delete;
     SearchPanel& operator=(const SearchPanel&) = delete;
 
-    // on: gets ready; off: frees everything. onClosed: hidden again.
-    void configure(HINSTANCE inst, bool on, std::function<void()> onClosed);
+    // on: gets ready; off: frees everything. onClosed: hidden again. onOpenPrevious: "open prev" was chosen (ADR-022).
+    void configure(HINSTANCE inst, bool on, std::function<void()> onClosed, std::function<void()> onOpenPrevious);
     void toggle();
     void hide();
     bool visible() const;

@@ -19,6 +19,7 @@
 #include "preview/thumbnail.h"
 #include "rendering/compositor_thread.h"
 #include "search/search_engine.h"
+#include "session/session.h"
 #include "test_main.h"
 #include "window/window_manager.h"
 
@@ -1131,6 +1132,100 @@ TEST(web_link_icons_do_not_load_internet_explorer) {
 }
 
 // Writes the real HKCU Run entry for a moment and restores whatever was there before.
+TEST(open_prev_brings_windows_back_to_their_places) {
+    MONITORINFO mi{sizeof mi};
+    GetMonitorInfoW(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY), &mi);
+    const int x = mi.rcWork.left, y = mi.rcWork.top;
+    const auto windows = [](DWORD only) {
+        std::map<std::wstring, HWND> out;  // by title
+        for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, L"MCBenchWindow", nullptr));) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(h, &pid);
+            wchar_t title[64] = L"";
+            GetWindowTextW(h, title, 64);
+            if (!only || pid == only) out[title] = h;
+        }
+        return out;
+    };
+    const auto place = [](HWND h) {
+        RECT r{};
+        GetWindowRect(h, &r);
+        return r;
+    };
+    wchar_t temp[MAX_PATH];
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring path = std::wstring(temp) + L"mc_session_test.json";
+    CHECK(windows(0).empty());
+    session::Snapshot s;
+    std::map<std::wstring, RECT> before;
+    {
+        Spawned app(3);
+        const auto w = windows(app.pi.dwProcessId);
+        CHECK(w.size() == 3);
+        if (w.size() != 3) return;
+        auto it = w.begin();
+        SetWindowPos(it->second, nullptr, x + 111, y + 57, 503, 307, SWP_NOZORDER | SWP_NOACTIVATE);
+        before[it->first] = place(it->second);
+        ++it;
+        SetWindowPos(it->second, nullptr, x + 640, y + 211, 420, 350, SWP_NOZORDER | SWP_NOACTIVATE);
+        ShowWindow(it->second, SW_SHOWMAXIMIZED);
+        ++it;
+        SetWindowPos(it->second, nullptr, x + 333, y + 222, 444, 333, SWP_NOZORDER | SWP_NOACTIVATE);
+        before[it->first] = place(it->second);
+        ShowWindow(it->second, SW_SHOWMINNOACTIVE);
+        pump(600);
+        const auto t0 = GetTickCount64();
+        const auto all = session::capture({});
+        std::printf("  capture: %zu apps, %llu ms\n", all.apps.size(), GetTickCount64() - t0);
+        for (const auto& a : all.apps)
+            if (a.exe.find("mc_testwin") != std::string::npos) s.apps.push_back(a);
+    }
+    CHECK(s.apps.size() == 1);
+    if (s.apps.size() != 1) return;
+    CHECK(s.apps[0].windows.size() == 3);
+    s.savedAt = 1;
+    s.apps[0].args = "3";
+    CHECK(session::save(s, path));
+    CHECK(!session::save({}, path));  // nothing open: the file stays
+    auto back = session::load(path);
+    DeleteFileW(path.c_str());
+    CHECK(back && back->apps.size() == 1);
+    if (!back) return;
+    CHECK(windows(0).empty());
+    session::Restorer restorer;
+    restorer.start(*back, {});
+    CHECK(session::Restorer::running());
+    for (int i = 0; i < 600 && session::Restorer::running(); ++i) pump(50);
+    CHECK(!session::Restorer::running());
+    const auto now = windows(0);
+    CHECK(now.size() == 3);
+    int at = 0;
+    for (const auto& [title, h] : now) {
+        if (at == 1) {
+            CHECK(IsZoomed(h));
+        } else {
+            if (at == 2) {
+                CHECK(IsIconic(h));
+                ShowWindow(h, SW_SHOWNOACTIVATE);
+                pump(500);
+            }
+            const RECT r = place(h);
+            CHECK(before.count(title) && EqualRect(&r, &before[title]));
+        }
+        ++at;
+    }
+    // Open already: nothing is started a second time.
+    restorer.start(*back, {});
+    for (int i = 0; i < 600 && session::Restorer::running(); ++i) pump(50);
+    CHECK(windows(0).size() == 3);
+    DWORD pid = 0;
+    if (!now.empty()) GetWindowThreadProcessId(now.begin()->second, &pid);
+    if (const HANDLE p = pid ? OpenProcess(PROCESS_TERMINATE, FALSE, pid) : nullptr) {
+        TerminateProcess(p, 0);
+        CloseHandle(p);
+    }
+}
+
 TEST(autostart_enable_disable_roundtrip) {
     constexpr wchar_t kRun[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     wchar_t saved[2048];

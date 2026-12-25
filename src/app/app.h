@@ -12,6 +12,7 @@
 #include "desktop/window_mover.h"
 #include "app/tray.h"
 #include "input/keyboard_hook.h"
+#include "input/touchpad.h"
 #include "rendering/compositor_thread.h"
 #include <map>
 #include <set>
@@ -27,6 +28,7 @@
 #include "app/window_pin.h"
 #include "app/window_tiler.h"
 #include "effects/effects_manager.h"
+#include "session/session.h"
 #include "ui/layout.h"
 #include "ui/traffic_lights.h"
 #include "window/window_filter.h"
@@ -104,7 +106,13 @@ private:
     void sendCloses();               // to the windows whose card is gone
     void settleCloses(bool all);     // gives up on those that ask something first (all: on every one that is still there)
     void onScroll(int delta);
+    void beginScrub(double from);  // the cards follow the fingers from there on (0 overview, 1 their windows)
+    void scrubTo(double raw, bool grab);
     void endScroll();
+    void configureTouchpad();
+    void onTouchpad(const TouchEvent& e);  // three and four fingers (ADR-023)
+    void openPrevious();        // "open prev": starts the apps of the last session, or stops doing so (ADR-022)
+    void saveSession();
     void onHScroll(int delta);
     void showTrayMenu(int x, int y);
     void hookWindowEvents();    // only while the overview is open
@@ -199,6 +207,13 @@ private:
     bool scrubbing_ = false;
     double scrubAccum_ = 0;
     double scrubHeading_ = 0;      // where the cards were going when the gesture began: 0 overview, 1 their windows
+    Touchpad touchpad_;
+    bool fingersDown_ = false;     // a three-finger swipe goes on
+    bool swipeOpens_ = false;      // our own chord is on its way: the overview opens under the fingers
+    double scrubFrom_ = 0, swipeFrom_ = 0;  // progress and mm where they took hold
+    double swipeDy_ = 0;
+    session::Restorer restorer_;
+    bool sessionSaved_ = false;    // Windows is ending the session
     bool closedByScroll_ = false;  // only such a close can be pulled back by scrolling
     bool veilable_ = false;     // this open: the overview can stand in for the Focus Dimmer (CompositorThread::enter)
     HWND exitVeil_ = nullptr;   // this close: the overview ends dimmed like the Focus Dimmer behind this window

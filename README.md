@@ -29,6 +29,8 @@ Settings stay in `%LOCALAPPDATA%\MissionControl\`, so existing configs keep work
 
 - **Overview on Win+Tab + Type-to-Filter.** All windows spread out with spring animations; windows of the same app sit together (ADR-015). Start typing while open to filter matching windows immediately with a live Spotlight-style search pill.
 - **Search on Win+S (opt-in).** A Spotlight-style panel: apps, files on every drive while you type, sums (`248 * 4`) and the weather (`weather in Tokyo`), with a preview of the chosen file. Files come from [Everything](https://www.voidtools.com/), which you install yourself (ADR-021).
+- **`open prev`: the last session back.** Type it in the search panel after a restart: the apps that were open at shutdown start one after the other, light ones first, and their windows go back to their places (ADR-022).
+- **Touchpad gestures (opt-in).** Three fingers: swipe up and the overview follows them, swipe down closes it, a tap opens the search panel. Four fingers: swipe left or right to slide to the next desktop (ADR-023).
 - **Virtual desktops.** A desktop strip on top: switch, create, and drag windows between desktops (ADR-003, ADR-010).
 - **Hot Corners (zero idle CPU).** Optionally trigger Mission Control, App Exposé, or Show Desktop by moving the cursor into any screen corner.
 - **Focus Dimmer (opt-in, HazeOver-style).** Subtly dims everything behind your active foreground window (0% CPU between window switches; auto-hides in fullscreen and Mission Control).
@@ -58,6 +60,9 @@ back or stay off (ADR-010, ADR-011).
 |---|---|
 | Open / close the overview | `Win+Tab` (an extra hotkey can be set in Control Center) |
 | Search *(opt-in)* | `Win+S`; `↑` `↓` choose, `Enter` opens, `Ctrl+Shift+Enter` runs a program as administrator (Windows asks first), `Ctrl+Enter` shows the folder (in [Arke](https://github.com/Koimsurai/Arke) if it is installed, else in File Explorer), `Ctrl+C` copies the path, `Esc` closes |
+| Reopen the apps of the last session | Type `open prev` in the search panel, `Enter`; again to stop |
+| Three fingers on a touchpad *(opt-in)* | Swipe up opens the overview, swipe down closes it, a tap opens the search panel |
+| Four fingers on a touchpad *(opt-in)* | Swipe left or right to go to the next or previous desktop |
 | Filter windows while open | Start typing any letters (`Backspace` / `Esc` to clear, `Enter` to focus) |
 | Switch to a window | Click it, or arrow keys + `Enter` |
 | Leave the overview | `Esc`, click the background, or scroll down |
@@ -111,6 +116,7 @@ Useful `integration` keys:
 | `search` | `false` | `true`: `Win+S` opens the search panel instead of Windows Search (needs `takeoverWinTab`; files need Everything) |
 | `searchWithWinKey` | `false` | `true`: a tap of Win alone opens the search panel too (needs `search`; goes before `winKeyAlone`). Start still opens by click or `Ctrl+Esc` |
 | `capsLockOverview` | `false` | `true`: `CapsLock` opens the overview; `Shift+CapsLock` still switches capitals (needs `takeoverWinTab`) |
+| `touchpadGestures` | `false` | `true`: gestures with three and four fingers on a precision touchpad (needs `takeoverWinTab`, and "Nothing" for three-finger swipes and taps and four-finger swipes in Settings › Bluetooth & devices › Touchpad) |
 | `hotkey` | `""` (off) | Optional always-on hotkey: Ctrl, Alt, Shift, Win + A–Z, 0–9, F1–F24, Space or an arrow; or `Pause` alone |
 | `appExposeHotkey` | `Ctrl+Shift+Alt+Down` | App Exposé chord; press it again to close |
 | `moveBetweenDesktops` | `true` | Drag windows between desktops (build 26200 only) |
@@ -145,6 +151,8 @@ Specification: [`docs/docs-effects/`](docs/docs-effects/README.md).
   else you type there leaves the computer.
 - **Search history.** The panel remembers which apps and files you opened from it (not what you typed) in
   `%LOCALAPPDATA%\MissionControl\search-history.txt`. Its "…" menu clears it.
+- **Last session.** While `search` is on, a shutdown or sign-out writes which apps were open and where their windows were to
+  `%LOCALAPPDATA%\MissionControl\session.json`, over the file of the one before. Window titles are kept only as hashes; the folders open in File Explorer are kept.
 - **Files.** Log: `%LOCALAPPDATA%\MissionControl\mc.log`, rewritten on every start. Crash dumps go to the same folder.
 
 ## Build from source

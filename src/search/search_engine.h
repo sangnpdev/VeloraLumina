@@ -8,6 +8,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -66,6 +67,7 @@ public:
     void query(Query q, unsigned id);
     void rest();  // the panel closed: forgets the results
     static bool webLink(const Item& item);  // a .url or .website file, or an app that only opens a web page
+    static bool command(const Item& item);  // something Velora does itself: "open prev"
     static bool canElevate(const Item& item);  // a program: "Run as administrator" makes sense
     void picture(const Item& item, int size, bool thumbnail);  // thumbnail: only the last one asked for matters
     void weather(std::wstring place, unsigned id);
@@ -130,6 +132,7 @@ private:
     Query q_;
     unsigned id_ = 0;
     std::vector<std::wstring> steps_;
+    std::optional<Item> command_;  // what the text asks Velora itself for
     std::size_t step_ = 0;
     DWORD ticket_ = 100;          // marks our question; a late reply to an older one is ignored
     HWND everything_ = nullptr;

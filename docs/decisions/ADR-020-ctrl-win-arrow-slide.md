@@ -44,7 +44,7 @@ desktop did not show early; before decision 5 it did in 1 of 2.
 ## Known limits
 
 - Needs `integration.takeoverWinTab`, because it is the same hook.
-- Not taken, so still Windows' animation: the four-finger touchpad swipe, Ctrl+Win+D and Ctrl+Win+F4, and any key while an
+- Not taken, so still Windows' animation: Windows' own four-finger touchpad swipe (ours: ADR-023), Ctrl+Win+D and Ctrl+Win+F4, and any key while an
   elevated window is in the foreground.
 - Desktop icons and windows that never have a card are hidden behind the bare wallpaper during the slide.
 - With the Focus Dimmer on, the windows being left turn dark at once as they start to slide, not gradually.

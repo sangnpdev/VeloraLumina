@@ -15,7 +15,9 @@
 #include "effects/effects_rules.h"
 #include "effects/effects_simulation.h"
 #include "effects/effects_types.h"
+#include "input/touchpad_gesture.h"
 #include "input/wintab_detector.h"
+#include "session/session_core.h"
 #include "app/autostart.h"
 #include "ui/control_center_layout.h"
 #include "search/search_core.h"
@@ -1136,7 +1138,7 @@ TEST(config_default_file_matches_defaults) {
     CHECK(c.dimInDuration == d.dimInDuration && c.dimOutDuration == d.dimOutDuration && c.hoverScale == d.hoverScale);
     CHECK(c.desktopDuration == d.desktopDuration && c.gestureRubberBand == d.gestureRubberBand && c.gestureProjection == d.gestureProjection);
     CHECK(c.minimizedStartScale == d.minimizedStartScale && c.blurEnabled == d.blurEnabled && c.blurIntensity == d.blurIntensity);
-    CHECK(c.takeoverWinTab == d.takeoverWinTab && c.slideDesktopKeys == d.slideDesktopKeys && c.search == d.search && c.searchWithWinKey == d.searchWithWinKey && c.capsLockOverview == d.capsLockOverview);
+    CHECK(c.takeoverWinTab == d.takeoverWinTab && c.slideDesktopKeys == d.slideDesktopKeys && c.search == d.search && c.searchWithWinKey == d.searchWithWinKey && c.capsLockOverview == d.capsLockOverview && c.touchpadGestures == d.touchpadGestures);
     CHECK(c.compositionThumbnails == d.compositionThumbnails);
     AnimationConfig off;
     CHECK(loadAnimationConfig(R"({"integration": {"takeoverWinTab": false}})", off).empty() && !off.takeoverWinTab);
@@ -2775,6 +2777,7 @@ TEST(animation_config_serialize_roundtrip) {
     a.search = true;
     a.searchWithWinKey = true;
     a.capsLockOverview = true;
+    a.touchpadGestures = true;
     a.trafficLights = false;
     a.moveBetweenDesktops = false;
     a.entranceSpring = ui::springsForFeel(ui::FeelPreset::Snappy).entrance;
@@ -2801,7 +2804,7 @@ TEST(animation_config_serialize_roundtrip) {
     CHECK_NEAR(b.hoverScale, a.hoverScale, 1e-6);
     CHECK(b.takeoverWinTab == a.takeoverWinTab);
     CHECK(b.winKeyAlone == a.winKeyAlone);
-    CHECK(b.slideDesktopKeys == a.slideDesktopKeys && b.search == a.search && b.searchWithWinKey == a.searchWithWinKey && b.capsLockOverview == a.capsLockOverview);
+    CHECK(b.slideDesktopKeys == a.slideDesktopKeys && b.search == a.search && b.searchWithWinKey == a.searchWithWinKey && b.capsLockOverview == a.capsLockOverview && b.touchpadGestures == a.touchpadGestures);
     CHECK(b.trafficLights == a.trafficLights);
     CHECK(b.moveBetweenDesktops == a.moveBetweenDesktops);
     CHECK_NEAR(b.entranceSpring.stiffness, a.entranceSpring.stiffness, 1e-6);
@@ -2895,6 +2898,102 @@ TEST(search_opens_on_a_lone_win_tap) {
     d.forgetKeys();
     CHECK(key(s, true) == A::Pass && key(s, false) == A::Pass);  // a plain S
     CHECK(key(win, true) == A::Pass && key(win, false) == A::SearchWinUp);
+}
+
+// ---------- open prev (ADR-022) ----------
+
+TEST(session_file_round_trips_and_rejects_damage) {
+    using namespace session;
+    Snapshot s;
+    s.savedAt = 1766700000;
+    s.apps.push_back({"brave.x", "C:\\b\\brave.exe", "C:\\b\\brave.exe", "--profile-directory=Default --restore-last-session", 2453,
+                      {{0xFEDCBA9876543210ull, {-2893, 47, 2906, 1766}, {-2165, 0, 1948, 1751}, false, true, "00ff"}, {7, {0, 0, 5, 5}, {0, 0, 5, 5}, true, false, ""}}});
+    s.apps.push_back({"zalo", "C:\\Zalo \u1ec7.exe", "C:\\Zalo \u1ec7.exe", "", 0, {}});
+    const std::string json = toJson(s);
+    const auto r = fromJson(json);
+    CHECK(r && r->savedAt == s.savedAt && r->apps.size() == 2);
+    if (r) {
+        const App& a = r->apps[0];
+        CHECK(a.key == s.apps[0].key && a.exe == s.apps[0].exe && a.file == s.apps[0].file && a.args == s.apps[0].args && a.memoryMb == 2453);
+        CHECK(a.windows.size() == 2 && a.windows[0].title == 0xFEDCBA9876543210ull && a.windows[0].rect == s.apps[0].windows[0].rect);
+        CHECK(a.windows[0].restored == s.apps[0].windows[0].restored && a.windows[0].maximized && !a.windows[0].minimized && a.windows[0].desktop == "00ff");
+        CHECK(a.windows[1].minimized && !a.windows[1].maximized && r->apps[1].windows.empty() && r->apps[1].exe == s.apps[1].exe);
+    }
+    CHECK(!fromJson("") && !fromJson("[]") && !fromJson("{\"version\":2,\"savedAt\":1,\"apps\":[]}"));
+    CHECK(!fromJson(json.substr(0, json.size() / 2)));
+    CHECK(!fromJson("{\"version\":1,\"savedAt\":1,\"apps\":[{\"key\":\"a\",\"exe\":\"a\",\"file\":\"\",\"args\":\"\",\"windows\":[]}]}"));  // nothing to start
+    CHECK(!fromJson("{\"version\":1,\"savedAt\":1,\"apps\":[{\"key\":\"a\",\"exe\":\"a\",\"file\":\"a\",\"args\":\"\",\"windows\":[{\"title\":\"1\",\"rect\":[1,2,3],\"restored\":[1,2,3,4]}]}]}"));
+    CHECK(titleHash(L"a") != titleHash(L"b") && titleHash(L"Đồ án") == titleHash(L"Đồ án"));
+}
+
+TEST(session_starts_browsers_first_and_heavy_apps_last) {
+    using namespace session;
+    std::vector<App> a{{"", "D:\\VS\\Code.exe", "x", "", 300, {}}, {"", "C:\\big\\tool.exe", "x", "", 4000, {}}, {"", "C:\\t\\Telegram.exe", "x", "", 200, {}},
+                       {"", "C:\\e\\msedge.exe", "shell:AppsFolder\\music!App", "", 1900, {}}, {"", "C:\\b\\brave.exe", "C:\\b\\brave.exe", "", 2453, {}},
+                       {"", "C:\\d\\Docker Desktop.exe", "x", "", 100, {}}, {"", "C:\\n\\notepad.exe", "x", "", 20, {}}};
+    CHECK(isBrowser(a[4]) && !isBrowser(a[3]) && weightOf(a[3]) == Weight::Normal);  // YouTube Music, not Edge
+    sortForStart(a);
+    const char* order[] = {"C:\\b\\brave.exe", "C:\\n\\notepad.exe", "C:\\t\\Telegram.exe", "C:\\e\\msedge.exe", "C:\\d\\Docker Desktop.exe", "D:\\VS\\Code.exe", "C:\\big\\tool.exe"};
+    for (std::size_t i = 0; i < a.size(); ++i) CHECK(a[i].exe == order[i]);
+}
+
+TEST(session_matches_windows_by_title_then_in_order) {
+    using V = std::vector<std::uint64_t>;
+    CHECK(session::matchWindows(V{1, 2, 3}, V{3, 9, 1}) == (std::vector<int>{2, 1, 0}));
+    CHECK(session::matchWindows(V{1, 2}, V{5}) == (std::vector<int>{0, -1}));
+    CHECK(session::matchWindows(V{1, 2}, V{2}) == (std::vector<int>{-1, 0}));
+    CHECK(session::matchWindows(V{4, 4}, V{4, 4, 4}) == (std::vector<int>{0, 1}));
+    CHECK(session::matchWindows({}, V{1}).empty());
+    for (const wchar_t* yes : {L"open p", L"open prev", L"open previous session", L"open prev session"}) CHECK(session::isOpenPrevious(yes));
+    for (const wchar_t* no : {L"", L"open", L"open ", L"open pr0", L"prev", L"open previous sessions"}) CHECK(!session::isOpenPrevious(no));
+}
+
+// ---------- three and four fingers (ADR-023) ----------
+
+TEST(three_fingers_swipe_and_tap) {
+    using K = TouchEvent::Kind;
+    const auto at = [](int n, double x, double y) {
+        std::vector<TouchContact> c;
+        for (int i = 0; i < n; ++i) c.push_back({unsigned(i), x + i * 15.0, y});
+        return c;
+    };
+    TouchpadGesture g;
+    // up: begin once, moves carry the travel, one finger up ends it, the rest says nothing
+    CHECK(g.feed(0.00, at(1, 10, 50)).kind == K::None && g.feed(0.01, at(3, 10, 50)).kind == K::None && g.feed(0.02, at(3, 10, 49)).kind == K::None);
+    auto e = g.feed(0.03, at(3, 10, 47));
+    CHECK(e.kind == K::SwipeBegin && std::abs(e.dy + 3) < 1e-9);
+    e = g.feed(0.04, at(3, 10, 40));
+    CHECK(e.kind == K::SwipeMove && std::abs(e.dy + 10) < 1e-9);
+    CHECK(g.feed(0.05, at(2, 10, 38)).kind == K::SwipeEnd && g.feed(0.06, at(3, 10, 20)).kind == K::None && g.feed(0.07, {}).kind == K::None);
+    // down
+    g.feed(1.00, at(3, 10, 10));
+    CHECK(g.feed(1.02, at(3, 10, 14)).kind == K::SwipeBegin && g.feed(1.03, {}).kind == K::SwipeEnd);
+    // tap: fingers come and go one by one
+    g.feed(2.00, at(1, 10, 10)); g.feed(2.02, at(2, 10, 10)); g.feed(2.04, at(3, 10, 10.5)); g.feed(2.10, at(3, 10, 10.6)); g.feed(2.12, at(1, 10, 10.6));
+    CHECK(g.feed(2.14, {}).kind == K::Tap);
+    // no tap: too long, moved, two or four fingers
+    g.feed(3.00, at(3, 10, 10)); CHECK(g.feed(3.40, {}).kind == K::None);
+    g.feed(4.00, at(3, 10, 10)); g.feed(4.05, at(3, 12.1, 10)); CHECK(g.feed(4.10, {}).kind == K::None);
+    g.feed(5.00, at(2, 10, 10)); CHECK(g.feed(5.10, {}).kind == K::None);
+    g.feed(6.00, at(3, 10, 10)); g.feed(6.02, at(4, 10, 10)); g.feed(6.04, at(3, 10, 10)); CHECK(g.feed(6.10, {}).kind == K::None);
+    // sideways belongs to nobody, and a third finger late in a two-finger scroll does not count
+    g.feed(7.00, at(3, 10, 30)); g.feed(7.05, at(3, 15, 30)); CHECK(g.feed(7.10, at(3, 15, 10)).kind == K::None); g.feed(7.2, {});
+    g.feed(8.00, at(2, 10, 30)); g.feed(8.50, at(3, 10, 30)); CHECK(g.feed(8.60, at(3, 10, 10)).kind == K::None && g.feed(8.70, {}).kind == K::None);
+    // a fourth finger in a swipe ends it
+    g.feed(9.00, at(3, 10, 30)); g.feed(9.05, at(3, 10, 20)); CHECK(g.swiping() && g.feed(9.06, at(4, 10, 18)).kind == K::SwipeEnd && !g.swiping());
+    g.reset();
+    // four fingers: one step per swipe, in the direction of the fingers, however they came down
+    g.feed(10.00, at(3, 40, 30)); g.feed(10.02, at(4, 40, 30)); CHECK(g.feed(10.05, at(4, 35, 30)).kind == K::None);
+    CHECK(g.feed(10.06, at(4, 33, 30)).kind == K::FourLeft && g.feed(10.10, at(4, 10, 30)).kind == K::None);
+    CHECK(g.feed(10.12, at(3, 10, 10)).kind == K::None && g.feed(10.14, {}).kind == K::None);
+    g.feed(11.00, at(4, 10, 30)); CHECK(g.feed(11.05, at(4, 17, 32)).kind == K::FourRight); g.feed(11.1, {});
+    // up, slanted, a tap, a fourth finger too late, a fifth, or one that left
+    g.feed(12.00, at(4, 10, 30)); CHECK(g.feed(12.05, at(4, 10, 20)).kind == K::None && g.feed(12.06, at(4, 40, 20)).kind == K::None); g.feed(12.1, {});
+    g.feed(13.00, at(4, 10, 30)); CHECK(g.feed(13.05, at(4, 17, 36)).kind == K::None); g.feed(13.1, {});
+    g.feed(14.00, at(4, 10, 30)); CHECK(g.feed(14.05, {}).kind == K::None);
+    g.feed(15.00, at(3, 10, 30)); g.feed(15.50, at(4, 10, 30)); CHECK(g.feed(15.55, at(4, 20, 30)).kind == K::None); g.feed(15.6, {});
+    g.feed(16.00, at(4, 10, 30)); g.feed(16.01, at(5, 10, 30)); CHECK(g.feed(16.05, at(4, 20, 30)).kind == K::None); g.feed(16.1, {});
+    g.feed(17.00, at(4, 10, 30)); g.feed(17.01, at(3, 10, 30)); CHECK(g.feed(17.05, at(3, 10, 20)).kind == K::None && g.feed(17.1, {}).kind == K::None);
 }
 
 TEST(caps_lock_opens_the_overview) {

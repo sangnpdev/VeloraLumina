@@ -14,6 +14,8 @@ add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX MC_VERSION
 # Pure, platform-independent logic. Unit-tested.
 add_library(mc_core STATIC
   src/input/wintab_detector.cpp
+  src/input/touchpad_gesture.cpp
+  src/session/session_core.cpp
   src/desktop/desktop_state.cpp
   src/animation/animation.cpp
   src/animation/gesture.cpp
@@ -58,6 +60,8 @@ add_executable(MissionControl WIN32
   src/diagnostics/log.cpp
   src/diagnostics/present_stats.cpp
   src/input/keyboard_hook.cpp
+  src/input/touchpad.cpp
+  src/session/session.cpp
   src/app/autostart.cpp
   src/app/tray.cpp
   src/app/tray_flyout.cpp
@@ -83,7 +87,7 @@ add_executable(MissionControl WIN32
   src/effects/effects_manager.cpp
   resources/version.rc
   resources/app.manifest)
-target_link_libraries(MissionControl PRIVATE mc_core dwmapi dcomp avrt d3d11 d2d1 dwrite windowscodecs dxgi dxguid dbghelp ole32 shell32 shcore user32 comctl32 comdlg32 version wtsapi32 winhttp runtimeobject coremessaging shlwapi oleacc)
+target_link_libraries(MissionControl PRIVATE mc_core dwmapi dcomp avrt d3d11 d2d1 dwrite windowscodecs dxgi dxguid dbghelp ole32 shell32 shcore user32 comctl32 comdlg32 version wtsapi32 winhttp runtimeobject coremessaging shlwapi oleacc hid propsys)
 target_compile_definitions(MissionControl PRIVATE MC_VERSION_MAJOR=${PROJECT_VERSION_MAJOR} MC_VERSION_MINOR=${PROJECT_VERSION_MINOR} MC_VERSION_PATCH=${PROJECT_VERSION_PATCH})
 set_target_properties(MissionControl PROPERTIES OUTPUT_NAME VeloraLumina)
 
@@ -104,8 +108,8 @@ add_test(NAME unit_tests COMMAND unit_tests)
 # Needs an interactive desktop (real DWM). Run with: ctest -L integration
 add_executable(integration_tests tests/integration_tests.cpp src/window/window_manager.cpp src/preview/thumbnail.cpp
   src/rendering/compositor_thread.cpp src/rendering/scene_renderer.cpp src/rendering/traffic_lights_draw.cpp src/rendering/frame_pacer.cpp src/app/autostart.cpp src/desktop/virtual_desktop_provider.cpp src/input/keyboard_hook.cpp src/diagnostics/log.cpp src/diagnostics/present_stats.cpp
-  src/effects/effects_assets.cpp src/effects/effects_sprite_art.cpp src/effects/effects_sprite_art_a.cpp src/effects/effects_sprite_art_b.cpp src/effects/effects_window_tracker.cpp src/effects/effects_renderer.cpp src/effects/effects_renderer_themes.cpp src/effects/weather_client.cpp src/effects/effects_manager.cpp src/app/edge_poc.cpp src/app/tiling_menu.cpp src/app/window_tiler.cpp src/app/hot_corners.cpp src/search/search_engine.cpp)
-target_link_libraries(integration_tests PRIVATE mc_core dwmapi dcomp avrt d3d11 d2d1 dwrite windowscodecs dxgi dxguid ole32 shell32 shcore shlwapi user32 advapi32 wtsapi32 winhttp)
+  src/effects/effects_assets.cpp src/effects/effects_sprite_art.cpp src/effects/effects_sprite_art_a.cpp src/effects/effects_sprite_art_b.cpp src/effects/effects_window_tracker.cpp src/effects/effects_renderer.cpp src/effects/effects_renderer_themes.cpp src/effects/weather_client.cpp src/effects/effects_manager.cpp src/app/edge_poc.cpp src/app/tiling_menu.cpp src/app/window_tiler.cpp src/app/hot_corners.cpp src/session/session.cpp src/desktop/window_mover.cpp src/search/search_engine.cpp)
+target_link_libraries(integration_tests PRIVATE mc_core dwmapi dcomp avrt d3d11 d2d1 dwrite windowscodecs dxgi dxguid ole32 shell32 shcore shlwapi user32 advapi32 wtsapi32 winhttp propsys)
 add_test(NAME integration_tests COMMAND integration_tests $<TARGET_FILE:mc_testwin>)
 set_tests_properties(integration_tests PROPERTIES LABELS integration)
 

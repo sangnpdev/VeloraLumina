@@ -2,6 +2,7 @@
 
 #include <commdlg.h>
 #include <dwmapi.h>
+#include <shellapi.h>
 #include <windowsx.h>
 
 #include <algorithm>
@@ -11,6 +12,7 @@
 
 #include "core/windows_build.h"
 #include "diagnostics/log.h"
+#include "input/touchpad.h"
 #include "effects/effects_renderer.h"
 #include "effects/effects_themes.h"
 #include "rendering/effect_preview_draw.h"
@@ -46,6 +48,7 @@ enum CtrlId {
     ID_MC_TAKEOVER_WINTAB = 200,
     ID_MC_WINKEY_ALONE,
     ID_MC_CAPSLOCK,
+    ID_MC_TOUCHPAD,
     ID_MC_SLIDE_KEYS,
     ID_MC_SEARCH,
     ID_MC_SEARCH_WINKEY,
@@ -868,6 +871,9 @@ void ControlCenterWindow::rebuildScene() {
             addToggleRow(ID_MC_CAPSLOCK, colX + pad, colW - pad * 2, cy,
                          T(L"CapsLock opens overview", L"Nhấn CapsLock để mở tổng quan"),
                          T(L"Shift + CapsLock still switches capitals (needs Take over Win + Tab)", L"Shift + CapsLock vẫn bật/tắt viết hoa (cần bật Thay thế phím Win + Tab)"), cfg.capsLockOverview);
+            addToggleRow(ID_MC_TOUCHPAD, colX + pad, colW - pad * 2, cy,
+                         T(L"Touchpad gestures (3 and 4 fingers)", L"Cử chỉ touchpad (3 và 4 ngón)"),
+                         T(L"3 up / down: overview, 3 tap: search, 4 left / right: desktops. Set those of Windows to Nothing", L"3 ngón lên / xuống: tổng quan, chạm: tìm kiếm. 4 ngón trái / phải: desktop. Tắt cử chỉ này của Windows"), cfg.touchpadGestures);
             addToggleRow(ID_MC_SLIDE_KEYS, colX + pad, colW - pad * 2, cy,
                          T(L"Smooth desktop switch (Ctrl + Win + \x2190 / \x2192)", L"Chuyển desktop mượt (Ctrl + Win + \x2190 / \x2192)"),
                          T(L"Windows slide at once, without the Windows animation (needs Take over Win + Tab)", L"Cửa sổ trượt ngay, không dùng animation của Windows (cần bật Thay thế phím Win + Tab)"), cfg.slideDesktopKeys);
@@ -2168,6 +2174,7 @@ void ControlCenterWindow::onClickControl(const Control& c, bool auxClicked) {
     case ID_MC_TAKEOVER_WINTAB:
     case ID_MC_WINKEY_ALONE:
     case ID_MC_CAPSLOCK:
+    case ID_MC_TOUCHPAD:
     case ID_MC_SLIDE_KEYS:
     case ID_MC_SEARCH:
     case ID_MC_SEARCH_WINKEY:
@@ -2195,6 +2202,11 @@ void ControlCenterWindow::onClickControl(const Control& c, bool auxClicked) {
                 if (cfg.winKeyAlone) cfg.searchWithWinKey = false;  // one key, one job
             }
             else if (c.id == ID_MC_CAPSLOCK) cfg.capsLockOverview = !cfg.capsLockOverview;
+            else if (c.id == ID_MC_TOUCHPAD) {
+                cfg.touchpadGestures = !cfg.touchpadGestures;
+                if (cfg.touchpadGestures && Touchpad::windowsUsesGestures())  // both would act on the same swipe
+                    ShellExecuteW(nullptr, L"open", L"ms-settings:devices-touchpad", nullptr, nullptr, SW_SHOWNORMAL);
+            }
             else if (c.id == ID_MC_SLIDE_KEYS) cfg.slideDesktopKeys = !cfg.slideDesktopKeys;
             else if (c.id == ID_MC_SEARCH) {
                 cfg.search = !cfg.search;

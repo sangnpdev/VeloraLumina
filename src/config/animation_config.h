@@ -65,6 +65,9 @@ struct AnimationConfig {
     // "integration.capsLockOverview": CapsLock opens the overview instead of switching capitals; Shift+CapsLock still does that.
     // Needs takeoverWinTab; off by default.
     bool capsLockOverview = false;
+    // "integration.touchpadGestures": three fingers up / down on a touchpad open / close the overview under the fingers, a tap opens
+    // the search panel, four fingers left / right switch the desktop (ADR-023). Needs takeoverWinTab; off by default.
+    bool touchpadGestures = false;
     // "integration.moveBetweenDesktops": drag a card onto a desktop in the strip (ADR-010). Only on allow-listed builds.
     bool moveBetweenDesktops = true;
     // "integration.compositionThumbnails": window previews as composition visuals (ADR-011). Only on allow-listed builds;

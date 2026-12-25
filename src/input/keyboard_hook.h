@@ -32,13 +32,13 @@ public:
     static void takeDesktopKeys(bool on);
     static void takeSearchKey(bool on);  // Win+S likewise
     static void takeSearchTap(bool on);  // a lone Win tap opens the search panel
+    static void sendBridge(WORD key, WORD winUp = 0);  // our chord; its WM_HOTKEY also gives the right to come to the front
     static void takeCapsLock(bool on);   // CapsLock opens the overview; if it is lit it is switched off first
     bool active() const { return installed_; }
 
 private:
     static LRESULT CALLBACK proc(int code, WPARAM wp, LPARAM lp);
     void run(bool acceptInjected, bool winKeyAlone);
-    static void sendBridge(WORD key, WORD winUp = 0);
 
     std::thread thread_;
     std::atomic<DWORD> threadId_{0};

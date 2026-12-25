@@ -267,7 +267,7 @@ struct SearchPanel::Impl {
     HWND previous = nullptr;
     HFONT font = nullptr;  // of the edit control
     bool open = false, closing = false, tracking = false, moved = false, dragText = false;
-    std::function<void()> onClosed;
+    std::function<void()> onClosed, onOpenPrevious;
     SearchEngine engine;
     double scale = 1;
     RECT work{};
@@ -1032,7 +1032,10 @@ struct SearchPanel::Impl {
             say(dc, b, value, fSmall.Get(), {layout.paneFacts.x + labelW, y, layout.paneFacts.w - labelW, h}, colors.text, DWRITE_TEXT_ALIGNMENT_LEADING, path);
             y += h;
         };
-        if (it->app()) fact(L"Kind", L"App");
+        if (SearchEngine::command(*it)) {
+            if (it->modified.dwHighDateTime) fact(L"Saved", dayText(it->modified, true));
+            fact(L"Apps", it->dir);
+        } else if (it->app()) fact(L"Kind", L"App");
         else {
             fact(L"Location", it->dir, true);
             fact(L"Modified", dayText(it->modified, true));
@@ -1146,6 +1149,11 @@ struct SearchPanel::Impl {
             return;
         }
         const Item item = *it;
+        if (SearchEngine::command(item)) {
+            hide(true);
+            if (onOpenPrevious) onOpenPrevious();
+            return;
+        }
         engine.opened(item);
         if (how == How::Admin && SearchEngine::canElevate(item)) {
             elevating = true;
@@ -1402,7 +1410,7 @@ struct SearchPanel::Impl {
 SearchPanel::SearchPanel() = default;
 SearchPanel::~SearchPanel() { if (impl_) impl_->destroy(); }
 
-void SearchPanel::configure(HINSTANCE inst, bool on, std::function<void()> onClosed) {
+void SearchPanel::configure(HINSTANCE inst, bool on, std::function<void()> onClosed, std::function<void()> onOpenPrevious) {
     if (!on) {
         if (impl_) impl_->destroy();
         impl_.reset();
@@ -1412,6 +1420,7 @@ void SearchPanel::configure(HINSTANCE inst, bool on, std::function<void()> onClo
     impl_ = std::make_unique<Impl>();
     impl_->inst = inst;
     impl_->onClosed = std::move(onClosed);
+    impl_->onOpenPrevious = std::move(onOpenPrevious);
     if (impl_->create()) return;
     impl_->destroy();
     impl_.reset();

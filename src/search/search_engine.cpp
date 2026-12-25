@@ -15,6 +15,7 @@
 
 #include "config/json.h"
 #include "diagnostics/log.h"
+#include "session/session.h"
 #include "effects/weather_client.h"
 
 using Microsoft::WRL::ComPtr;
@@ -26,6 +27,7 @@ namespace {
 constexpr wchar_t kWorkerClass[] = L"VeloraSearchWorker";
 constexpr UINT kQuery = WM_APP + 1, kRest = WM_APP + 2, kOpened = WM_APP + 3, kClear = WM_APP + 4, kApps = WM_APP + 5, kNext = WM_APP + 6;
 constexpr UINT_PTR kRetry = 1;
+constexpr wchar_t kOpenPrevious[] = L"velora:open-previous";  // Item::path of the command
 constexpr DWORD kMaxResults = 1000;   // per question; they come sorted by name
 constexpr UINT kRetryMs = 250;
 constexpr ULONGLONG kStartMs = 20000;  // Everything reads its index in 1 to 3 s; after this it is not coming
@@ -203,7 +205,10 @@ bool SearchEngine::webLink(const Item& item) {
     return item.kind == Item::Kind::File && (name.ends_with(L".url") || name.ends_with(L".website"));
 }
 
+bool SearchEngine::command(const Item& item) { return item.app() && item.path == kOpenPrevious; }
+
 bool SearchEngine::canElevate(const Item& item) {
+    if (command(item)) return false;
     const std::wstring name = fold(item.app() ? item.path : item.name);
     const auto ends = [&](std::initializer_list<const wchar_t*> all) { return std::any_of(all.begin(), all.end(), [&](const wchar_t* e) { return name.ends_with(e); }); };
     if (item.app())  // the id of a program, unless it is the path of a document from the Start menu
@@ -311,6 +316,12 @@ void SearchEngine::begin() {
     total_ = DWORD(found_.size());
     steps_.clear();
     step_ = 0;
+    command_.reset();
+    if (session::isOpenPrevious(q_.folded)) {
+        const auto s = session::summary();
+        command_ = Item{Item::Kind::App, session::Restorer::running() ? L"Stop opening the previous session" : s.found ? L"Open previous session" : L"No previous session yet",
+                        s.apps, kOpenPrevious, s.saved};
+    }
     if (!q_.tokens.empty() && !q_.math) {
         if (q_.raw) steps_ = {q_.text};
         else {
@@ -439,6 +450,8 @@ void SearchEngine::answer(bool done) {
         std::stable_sort(best.begin(), best.end(), [](const auto& x, const auto& y) { return x.first > y.first; });
         for (std::size_t i = 0; i < best.size() && i < 6; ++i) a.apps.push_back({Item::Kind::App, best[i].second->name, {}, best[i].second->id});
     }
+
+    if (command_) a.apps.insert(a.apps.begin(), *command_);
 
     // Names, folders and history first; the dates of the best are read from the disk, so only of a few.
     constexpr std::size_t kDated = 48;
@@ -586,7 +599,9 @@ Picture SearchEngine::makePicture(const Job& job) {
         if (!bmp) return p;
     } else {
         ComPtr<IShellItemImageFactory> image;
-        const std::wstring path = (job.item.app() ? L"shell:AppsFolder\\" : L"") + job.item.path;
+        wchar_t self[MAX_PATH] = L"";
+        if (command(job.item)) GetModuleFileNameW(nullptr, self, MAX_PATH);
+        const std::wstring path = self[0] ? self : (job.item.app() ? L"shell:AppsFolder\\" : L"") + job.item.path;
         if (FAILED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&image)))) return p;
         SIIGBF flags = job.thumbnail && job.item.kind == Item::Kind::File ? SIIGBF_THUMBNAILONLY : SIIGBF_ICONONLY;
         p.icon = flags == SIIGBF_ICONONLY;

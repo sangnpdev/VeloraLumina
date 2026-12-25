@@ -67,8 +67,12 @@ constexpr UINT kShellSlideMs = 360;      // after that report its own animation 
 constexpr UINT kWallpaperMs = 3000;      // after a desktop switch, until Explorer answers quickly again
 constexpr UINT kMoveTimeoutMs = 1000;   // Explorer does not answer: give up on the move
 constexpr double kScrubTravel = 600.0;  // wheel units for a full scrub (5 mouse-wheel notches)
+constexpr double kSwipeTravelMm = 38.0; // three fingers on a touchpad, for a full scrub
 constexpr int kSwipeThreshold = 240;    // horizontal wheel units for one desktop step
 App* g_app = nullptr;  // single instance; needed by the WinEvent callback
+
+// QPC-based clock: GetTickCount64's ~16 ms steps are too coarse for a velocity estimate.
+double steadySeconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 }  // namespace
 
 int App::run(HINSTANCE inst, const Options& opt) {
@@ -85,6 +89,7 @@ int App::run(HINSTANCE inst, const Options& opt) {
     // The configured hotkey (none by default) always works (fallback when Win+Tab takeover is off or unavailable).
     // Bench runs leave every hotkey and the hook to the user's own instance.
     if (opt_.benchCycles == 0) {
+        SetProcessShutdownParameters(0x3FF, 0);  // the end of the session reaches us before the apps we write down (ADR-022)
         registerPrimaryHotkeys();
         registerTilingHotkeys();
         startTakeover();
@@ -625,12 +630,13 @@ void App::updateDesktopKeys() {
     KeyboardHook::takeSearchKey(search);
     KeyboardHook::takeSearchTap(search && cfg_.searchWithWinKey);
     KeyboardHook::takeCapsLock(hook_.active() && cfg_.capsLockOverview);
+    configureTouchpad();
 }
 
 void App::configureSearch() {
     search_.configure(GetModuleHandleW(nullptr), cfg_.search, [this] {
         if (state_ == State::Idle && !controlCenter_.isOpen()) trimWorkingSet();
-    });
+    }, [this] { openPrevious(); });
     updateDesktopKeys();
 }
 
@@ -1345,7 +1351,7 @@ void App::close(HWND selected, const char* reason, bool fromGesture) {
 // Vertical scroll (two-finger touchpad swipe or wheel) scrubs the exit: progress follows the
 // fingers directly; when the input stops, the tracker's velocity decides close vs. stay.
 void App::onScroll(int delta) {
-    if (state_ == State::Idle || drag_ || moving_) return;
+    if (state_ == State::Idle || drag_ || moving_ || fingersDown_) return;
     // Opening and closing too, but only against the direction the cards are going: they get there anyway, and the rest of a
     // scroll in another app must not hold them up.
     if (!scrubbing_) {
@@ -1358,24 +1364,28 @@ void App::onScroll(int delta) {
             open(true);
         }
     }
-    // QPC-based clock: GetTickCount64's ~16 ms steps are too coarse for a velocity estimate.
-    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    std::optional<double> grab;
-    if (!scrubbing_) {
-        scrubbing_ = true;
-        quickLook(nullptr);
-        double from = comp_.exitProgress();  // where the cards are now
-        if (from < 0.01) from = 0.0;
-        scrubAccum_ = from * kScrubTravel;
-        tracker_ = anim::GestureTracker(cfg_.gestureRubberBand);
-        tracker_.begin(now, from);
-        grab = from;
-        setFocus(nullptr);
+    const bool grab = !scrubbing_;
+    if (grab) {
+        beginScrub(comp_.exitProgress());  // where the cards are now
+        scrubAccum_ = scrubFrom_ * kScrubTravel;
     }
     scrubAccum_ += delta;
-    tracker_.update(now, scrubAccum_ / kScrubTravel);
-    comp_.scrub(tracker_.progress(), tracker_.velocity(), grab);
+    scrubTo(scrubAccum_ / kScrubTravel, grab);
     SetTimer(overlay_, kTimerScrubEnd, 140, nullptr);  // no input for 140 ms = fingers lifted
+}
+
+void App::beginScrub(double from) {
+    scrubbing_ = true;
+    quickLook(nullptr);
+    scrubFrom_ = from < 0.01 ? 0.0 : from;
+    tracker_ = anim::GestureTracker(cfg_.gestureRubberBand);
+    tracker_.begin(steadySeconds(), scrubFrom_);
+    setFocus(nullptr);
+}
+
+void App::scrubTo(double raw, bool grab) {
+    tracker_.update(steadySeconds(), raw);
+    comp_.scrub(tracker_.progress(), tracker_.velocity(), grab ? std::optional(scrubFrom_) : std::nullopt);
 }
 
 void App::endScroll() {
@@ -1386,6 +1396,74 @@ void App::endScroll() {
     log::write("gesture release: progress %.2f velocity %.2f -> %s", r.from, r.velocity, r.target >= 1 ? "close" : "stay");
     if (r.target >= 1) close(previous_, "gesture", true);
     else comp_.cancelScrub();
+}
+
+void App::configureTouchpad() {
+    const bool on = cfg_.touchpadGestures && hook_.active();
+    if (on == touchpad_.active()) return;
+    if (on) touchpad_.start(overlay_);
+    else touchpad_.stop();
+    fingersDown_ = swipeOpens_ = false;
+}
+
+void App::onTouchpad(const TouchEvent& e) {
+    using Kind = TouchEvent::Kind;
+    const auto follow = [&](double from, double heading) {
+        beginScrub(from);
+        scrubHeading_ = heading;
+        swipeFrom_ = swipeDy_;
+        scrubTo(scrubFrom_, true);
+    };
+    swipeDy_ = e.dy;
+    switch (e.kind) {
+    case Kind::Tap:
+        if (searchKey_ && search_.ready()) KeyboardHook::sendBridge(KeyboardHook::kSearchKey);
+        break;
+    case Kind::FourLeft:  // the desktops go with the fingers, as in Windows: the next one comes in from the right
+    case Kind::FourRight:
+        if (desktopKeys_) KeyboardHook::sendBridge(e.kind == Kind::FourLeft ? KeyboardHook::kDesktopNextKey : KeyboardHook::kDesktopPrevKey);
+        break;
+    case Kind::SwipeBegin:
+        if (drag_ || moving_ || scrubbing_) break;
+        fingersDown_ = true;
+        if (e.dy < 0 && state_ == State::Idle) {
+            swipeOpens_ = true;
+            KeyboardHook::sendBridge(KeyboardHook::kBridgeKey);
+        } else if (e.dy < 0 && state_ == State::Closing) {
+            log::write("reopen: three fingers");
+            open(true);
+            follow(comp_.exitProgress(), 1.0);
+        } else if (e.dy > 0 && (state_ == State::Open || state_ == State::Opening)) {
+            follow(comp_.exitProgress(), 0.0);
+        }
+        break;
+    case Kind::SwipeMove:
+        if (!fingersDown_ || !scrubbing_) break;
+        scrubTo(scrubFrom_ + (e.dy - swipeFrom_) / kSwipeTravelMm, false);
+        SetTimer(overlay_, kTimerScrubEnd, 1000, nullptr);  // a pad reports resting fingers too: silence = it is gone
+        break;
+    case Kind::SwipeEnd:
+        fingersDown_ = false;
+        if (scrubbing_) endScroll();
+        break;
+    case Kind::None:
+        break;
+    }
+}
+
+void App::openPrevious() {
+    if (session::Restorer::running()) {
+        log::write("session: stopped");
+        restorer_.cancel();
+        return;
+    }
+    if (auto s = session::load()) restorer_.start(std::move(*s), desktopState_);
+}
+
+void App::saveSession() {
+    if (std::exchange(sessionSaved_, true) || !cfg_.search || opt_.benchCycles > 0) return;
+    if (session::Restorer::running()) return;  // half of it is open: the file still says all
+    session::save(session::capture(desktopState_));
 }
 
 // Horizontal scroll switches desktops: one step per swipe, then a short lockout.
@@ -1463,7 +1541,29 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             break;
         }
         return 0;
+    case WM_INPUT:
+        onTouchpad(touchpad_.onInput(reinterpret_cast<HRAWINPUT>(lp)));
+        break;  // DefWindowProc frees it
+    case WM_QUERYENDSESSION:
+        saveSession();  // we are asked first (SetProcessShutdownParameters): every other app is still open
+        return TRUE;
+    case WM_ENDSESSION:
+        if (wp) saveSession();  // a forced shutdown does not ask
+        else sessionSaved_ = false;
+        return 0;
     case WM_HOTKEY:
+        if (std::exchange(swipeOpens_, false) && (wp == kHotkeyBridge || wp == kHotkeyBridgeWin) && state_ == State::Idle) {
+            log::write("open: three fingers");
+            appFilter_.clear();
+            open();
+            if (fingersDown_ && state_ == State::Opening) {  // else they are up already: a flick opens it as a key does
+                beginScrub(1.0);
+                scrubHeading_ = 1.0;
+                swipeFrom_ = swipeDy_;
+                scrubTo(1.0, true);
+            }
+            return 0;
+        }
         if (wp == kHotkeyId || wp == kHotkeyBridge || wp == kHotkeyBridgeWin) {
             const char* why = wp == kHotkeyId ? "hotkey" : "win+tab";
             if (state_ == State::Open || state_ == State::Opening) close(previous_, why);
@@ -1830,7 +1930,9 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DESTROY:
         WTSUnRegisterSessionNotification(overlay_);
         trayFlyout_.close();
-        search_.configure(nullptr, false, {});
+        search_.configure(nullptr, false, {}, {});
+        touchpad_.stop();
+        restorer_.stop();
         decorate_.close();
         controlCenter_.close();
         windowPin_.clearAll();

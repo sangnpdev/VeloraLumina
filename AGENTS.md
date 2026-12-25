@@ -58,11 +58,14 @@ Read `docs/architecture/system-design.md` and `docs/decisions/` before changing 
   start a jump only when the overlay's first picture is on screen (ADR-020).
 - **Search panel** (`src/app/search_panel.cpp`, `src/search/`, ADR-021): Everything, the shell and the network are asked from the engine's own
   threads, never from the UI thread. Only a weather question may reach the network. Remember what was opened, never what was typed.
+- **Last session** (`src/session/`, ADR-022): written only when Windows ends the session, on the UI thread, while Windows waits: keep `capture` well under
+  a second. No timer that saves. No window title and no command line of a process goes into the file.
+- **Touchpad** (`src/input/touchpad.cpp`, ADR-023): Raw Input only, registered only while the option is on. Never write Windows' own gesture settings.
 - Retarget animations with `AnimatedValue::springTo` / `VisualMotion::springTo` from the current
   state. Never restart a card from a stored start rect: that drops velocity and causes a jolt.
 - Integration tests must pump messages while waiting (`pump()`), and must wait for the product's
   own filter to accept new windows: the shell cloaks and re-cloaks new windows for a while.
-- Pure modules (`animation`, `ui/layout`, `ui/tile_menu_layout`, `window/layout_engine`, `window/window_filter`, `ui/search_layout`, `search/search_core`, `config`) must stay free of
+- Pure modules (`animation`, `ui/layout`, `ui/tile_menu_layout`, `window/layout_engine`, `window/window_filter`, `ui/search_layout`, `search/search_core`, `session/session_core`, `input/touchpad_gesture`, `config`) must stay free of
   `<windows.h>` and must have unit tests in `tests/unit_tests.cpp`.
 
 ## Velora Effects development
