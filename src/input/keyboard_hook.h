@@ -32,6 +32,7 @@ public:
     static void takeDesktopKeys(bool on);
     static void takeSearchKey(bool on);  // Win+S likewise
     static void takeSearchTap(bool on);  // a lone Win tap opens the search panel
+    static void takeCapsLock(bool on);   // CapsLock opens the overview; if it is lit it is switched off first
     bool active() const { return installed_; }
 
 private:

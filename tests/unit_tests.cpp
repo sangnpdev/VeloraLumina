@@ -1136,7 +1136,7 @@ TEST(config_default_file_matches_defaults) {
     CHECK(c.dimInDuration == d.dimInDuration && c.dimOutDuration == d.dimOutDuration && c.hoverScale == d.hoverScale);
     CHECK(c.desktopDuration == d.desktopDuration && c.gestureRubberBand == d.gestureRubberBand && c.gestureProjection == d.gestureProjection);
     CHECK(c.minimizedStartScale == d.minimizedStartScale && c.blurEnabled == d.blurEnabled && c.blurIntensity == d.blurIntensity);
-    CHECK(c.takeoverWinTab == d.takeoverWinTab && c.slideDesktopKeys == d.slideDesktopKeys && c.search == d.search && c.searchWithWinKey == d.searchWithWinKey);
+    CHECK(c.takeoverWinTab == d.takeoverWinTab && c.slideDesktopKeys == d.slideDesktopKeys && c.search == d.search && c.searchWithWinKey == d.searchWithWinKey && c.capsLockOverview == d.capsLockOverview);
     CHECK(c.compositionThumbnails == d.compositionThumbnails);
     AnimationConfig off;
     CHECK(loadAnimationConfig(R"({"integration": {"takeoverWinTab": false}})", off).empty() && !off.takeoverWinTab);
@@ -2774,6 +2774,7 @@ TEST(animation_config_serialize_roundtrip) {
     a.slideDesktopKeys = true;
     a.search = true;
     a.searchWithWinKey = true;
+    a.capsLockOverview = true;
     a.trafficLights = false;
     a.moveBetweenDesktops = false;
     a.entranceSpring = ui::springsForFeel(ui::FeelPreset::Snappy).entrance;
@@ -2800,7 +2801,7 @@ TEST(animation_config_serialize_roundtrip) {
     CHECK_NEAR(b.hoverScale, a.hoverScale, 1e-6);
     CHECK(b.takeoverWinTab == a.takeoverWinTab);
     CHECK(b.winKeyAlone == a.winKeyAlone);
-    CHECK(b.slideDesktopKeys == a.slideDesktopKeys && b.search == a.search && b.searchWithWinKey == a.searchWithWinKey);
+    CHECK(b.slideDesktopKeys == a.slideDesktopKeys && b.search == a.search && b.searchWithWinKey == a.searchWithWinKey && b.capsLockOverview == a.capsLockOverview);
     CHECK(b.trafficLights == a.trafficLights);
     CHECK(b.moveBetweenDesktops == a.moveBetweenDesktops);
     CHECK_NEAR(b.entranceSpring.stiffness, a.entranceSpring.stiffness, 1e-6);
@@ -2894,6 +2895,38 @@ TEST(search_opens_on_a_lone_win_tap) {
     d.forgetKeys();
     CHECK(key(s, true) == A::Pass && key(s, false) == A::Pass);  // a plain S
     CHECK(key(win, true) == A::Pass && key(win, false) == A::SearchWinUp);
+}
+
+TEST(caps_lock_opens_the_overview) {
+    using A = WinTabDetector::Action;
+    constexpr std::uint32_t caps = 0x14, win = 0x5B, a = 0x41;
+    WinTabDetector d;
+    const auto key = [&](std::uint32_t vk, bool down, bool on = true) { return d.onKey({vk, down}, false, false, false, on); };
+    CHECK(key(caps, true, false) == A::Pass && key(caps, false, false) == A::Pass);  // off: Windows' key
+    CHECK(key(caps, true) == A::Trigger && key(caps, true) == A::Swallow && key(caps, false) == A::Swallow);  // one per press
+    CHECK(key(a, true) == A::Pass && key(a, false) == A::Pass);
+    for (const std::uint32_t mod : {0xA0u, 0xA2u, 0xA4u, win}) {
+        CHECK(key(mod, true) == A::Pass && key(caps, true) == A::Pass && key(caps, false) == A::Pass && key(mod, false) == A::Pass);
+    }
+    CHECK(key(caps, true) == A::Trigger && key(caps, false, false) == A::Swallow);  // switched off while held: no lone key-up
+    CHECK(d.onKey({caps, true, true}, false, false, false, true) == A::Pass);  // synthetic input
+}
+
+// Alt+Tab or Win+1 to an elevated window: the hook sees the modifier go down and never come up.
+TEST(modifiers_let_go_out_of_sight_do_not_count_as_held) {
+    using A = WinTabDetector::Action;
+    constexpr std::uint32_t caps = 0x14, win = 0x5B, tab = 0x09, s = 0x53;
+    WinTabDetector d;
+    const auto key = [&](std::uint32_t vk, bool down) { return d.onKey({vk, down}, false, true, false, true); };
+    for (const std::uint32_t mod : {0xA0u, 0xA2u, 0xA4u, win}) {
+        CHECK(key(mod, true) == A::Pass && key(caps, true) == A::Pass && key(caps, false) == A::Pass);
+        d.syncModifiers(false, false, false, false);
+        CHECK(key(caps, true) == A::Trigger && key(caps, false) == A::Swallow);
+        CHECK(key(s, true) == A::Pass && key(s, false) == A::Pass && key(tab, true) == A::Pass && key(tab, false) == A::Pass);
+    }
+    CHECK(key(win, true) == A::Pass);
+    d.syncModifiers(true, true, true, true);  // never makes one held
+    CHECK(key(tab, true) == A::Trigger && key(tab, false) == A::Swallow && key(win, false) == A::Pass);
 }
 
 TEST(search_folds_vietnamese) {

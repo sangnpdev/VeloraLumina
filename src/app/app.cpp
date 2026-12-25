@@ -615,8 +615,8 @@ void App::startTakeover() {
     if (!desktopKeys_) log::lastError("RegisterHotKey(bridge Ctrl+Alt+F21/F22): Ctrl+Win+Left/Right stay with Windows");
     searchKey_ = bridge(kHotkeySearchWin, kHotkeySearch, KeyboardHook::kSearchKey);
     if (!searchKey_) log::lastError("RegisterHotKey(bridge Ctrl+Alt+F20): Win+S stays with Windows");
-    updateDesktopKeys();
     if (!hook_.start(opt_.hookAcceptInjected, cfg_.winKeyAlone)) log::write("Win+Tab takeover unavailable: hook not installed");
+    updateDesktopKeys();
 }
 
 void App::updateDesktopKeys() {
@@ -624,6 +624,7 @@ void App::updateDesktopKeys() {
     const bool search = searchKey_ && search_.ready();  // else the keys stay with Windows
     KeyboardHook::takeSearchKey(search);
     KeyboardHook::takeSearchTap(search && cfg_.searchWithWinKey);
+    KeyboardHook::takeCapsLock(hook_.active() && cfg_.capsLockOverview);
 }
 
 void App::configureSearch() {

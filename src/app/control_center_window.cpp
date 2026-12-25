@@ -45,6 +45,7 @@ enum CtrlId {
 
     ID_MC_TAKEOVER_WINTAB = 200,
     ID_MC_WINKEY_ALONE,
+    ID_MC_CAPSLOCK,
     ID_MC_SLIDE_KEYS,
     ID_MC_SEARCH,
     ID_MC_SEARCH_WINKEY,
@@ -864,6 +865,9 @@ void ControlCenterWindow::rebuildScene() {
             addToggleRow(ID_MC_WINKEY_ALONE, colX + pad, colW - pad * 2, cy,
                          T(L"Single Win key opens overview", L"Nhấn phím Win đơn để mở tổng quan"),
                          T(L"Tap Win alone for Mission Control (Start opens via click or Ctrl+Esc)", L"Chạm phím Win để mở Mission Control (mở Start bằng chuột hoặc Ctrl+Esc)"), cfg.winKeyAlone);
+            addToggleRow(ID_MC_CAPSLOCK, colX + pad, colW - pad * 2, cy,
+                         T(L"CapsLock opens overview", L"Nhấn CapsLock để mở tổng quan"),
+                         T(L"Shift + CapsLock still switches capitals (needs Take over Win + Tab)", L"Shift + CapsLock vẫn bật/tắt viết hoa (cần bật Thay thế phím Win + Tab)"), cfg.capsLockOverview);
             addToggleRow(ID_MC_SLIDE_KEYS, colX + pad, colW - pad * 2, cy,
                          T(L"Smooth desktop switch (Ctrl + Win + \x2190 / \x2192)", L"Chuyển desktop mượt (Ctrl + Win + \x2190 / \x2192)"),
                          T(L"Windows slide at once, without the Windows animation (needs Take over Win + Tab)", L"Cửa sổ trượt ngay, không dùng animation của Windows (cần bật Thay thế phím Win + Tab)"), cfg.slideDesktopKeys);
@@ -2163,6 +2167,7 @@ void ControlCenterWindow::onClickControl(const Control& c, bool auxClicked) {
 
     case ID_MC_TAKEOVER_WINTAB:
     case ID_MC_WINKEY_ALONE:
+    case ID_MC_CAPSLOCK:
     case ID_MC_SLIDE_KEYS:
     case ID_MC_SEARCH:
     case ID_MC_SEARCH_WINKEY:
@@ -2189,6 +2194,7 @@ void ControlCenterWindow::onClickControl(const Control& c, bool auxClicked) {
                 cfg.winKeyAlone = !cfg.winKeyAlone;
                 if (cfg.winKeyAlone) cfg.searchWithWinKey = false;  // one key, one job
             }
+            else if (c.id == ID_MC_CAPSLOCK) cfg.capsLockOverview = !cfg.capsLockOverview;
             else if (c.id == ID_MC_SLIDE_KEYS) cfg.slideDesktopKeys = !cfg.slideDesktopKeys;
             else if (c.id == ID_MC_SEARCH) {
                 cfg.search = !cfg.search;

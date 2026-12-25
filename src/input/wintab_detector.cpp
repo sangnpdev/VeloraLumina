@@ -8,10 +8,17 @@ constexpr std::uint32_t kTab = 0x09, kLWin = 0x5B, kRWin = 0x5C;
 constexpr std::uint32_t kCtrl = 0x11, kLCtrl = 0xA2, kRCtrl = 0xA3;
 constexpr std::uint32_t kAlt = 0x12, kLAlt = 0xA4, kRAlt = 0xA5;
 constexpr std::uint32_t kShift = 0x10, kLShift = 0xA0, kRShift = 0xA1;
-constexpr std::uint32_t kLeft = 0x25, kRight = 0x27, kS = 0x53;
+constexpr std::uint32_t kLeft = 0x25, kRight = 0x27, kS = 0x53, kCapsLock = 0x14;
 }  // namespace
 
-WinTabDetector::Action WinTabDetector::onKey(const KeyEvent& e, bool desktopKeys, bool searchKey, bool searchTap) {
+void WinTabDetector::syncModifiers(bool ctrl, bool alt, bool shift, bool win) {
+    ctrl_ = ctrl_ && ctrl;
+    alt_ = alt_ && alt;
+    shift_ = shift_ && shift;
+    if (!win) lwin_ = rwin_ = winAlone_ = false;
+}
+
+WinTabDetector::Action WinTabDetector::onKey(const KeyEvent& e, bool desktopKeys, bool searchKey, bool searchTap, bool capsLock) {
     if (e.injected && !acceptInjected_) return Action::Pass;
 
     if (e.vk == kLWin || e.vk == kRWin) {
@@ -32,6 +39,14 @@ WinTabDetector::Action WinTabDetector::onKey(const KeyEvent& e, bool desktopKeys
     case kCtrl: case kLCtrl: case kRCtrl: ctrl_ = e.down; return Action::Pass;
     case kAlt: case kLAlt: case kRAlt: alt_ = e.down; return Action::Pass;
     case kShift: case kLShift: case kRShift: shift_ = e.down; return Action::Pass;
+    case kCapsLock:
+        if (capsSwallowed_) {  // held, or let go
+            capsSwallowed_ = e.down;
+            return Action::Swallow;
+        }
+        if (!e.down || !capsLock || ctrl_ || alt_ || shift_ || lwin_ || rwin_) return Action::Pass;
+        capsSwallowed_ = true;
+        return Action::Trigger;
     case kS:
         if (searchSwallowed_) {  // held, or let go
             searchSwallowed_ = e.down;

@@ -27,7 +27,11 @@ public:
 
     // desktopKeys: the app takes Ctrl+Win+Left/Right now. searchKey: the app takes Win+S.
     // searchTap: a lone Win tap opens the search panel; it goes before winKeyAlone.
-    Action onKey(const KeyEvent& e, bool desktopKeys = false, bool searchKey = false, bool searchTap = false);
+    // capsLock: CapsLock opens the overview. With Shift, Ctrl, Alt or Win it stays what it is.
+    Action onKey(const KeyEvent& e, bool desktopKeys = false, bool searchKey = false, bool searchTap = false, bool capsLock = false);
+    // What Windows says about the modifiers before a key-down. One that is up there is up here too: its key-up does not reach the
+    // hook when an elevated window is in front, and it would count as held until it is pressed again.
+    void syncModifiers(bool ctrl, bool alt, bool shift, bool win);
     // The input desktop changed (lock screen, UAC, Ctrl+Alt+Del): key-ups over there never reach us, so nothing counts as held.
     void forgetKeys() { *this = WinTabDetector(acceptInjected_, winKeyAlone_); }
 
@@ -37,6 +41,7 @@ private:
     bool winAlone_ = false;  // Win is down and no other key was pressed since
     std::uint32_t arrowSwallowed_ = 0;  // same for Left / Right
     bool searchSwallowed_ = false;      // same for S
+    bool capsSwallowed_ = false;        // same for CapsLock
     bool tabSwallowed_ = false;  // the Tab key-down was swallowed: swallow its repeats and key-up too
 };
 

@@ -38,6 +38,13 @@ changes, and Task View must stay reachable if the app crashes.
    hook after every overview close, display change and resume, in case Windows dropped it.
 7. **Held keys are forgotten when the input desktop changes** (lock screen, UAC, Ctrl+Alt+Del; `EVENT_SYSTEM_DESKTOPSWITCH`, and the
    session-unlock message). Key-ups over there never reach the hook: after Win+L it took Win for held, and the first tap went to Start.
+8. **CapsLock (opt-in, 2026-12-25)**: with `"integration": {"capsLockOverview": true}` (off by default, needs the takeover) the hook
+   swallows CapsLock and sends the bridge chord. With Shift, Ctrl, Alt or Win the key passes, so Shift+CapsLock still switches
+   capitals. If CapsLock is lit when the option takes effect, it is switched off once. The keyboard is not remapped: quitting the
+   app gives the key back.
+9. **Windows' view of the modifiers wins**: before each key-down the hook compares its own Ctrl, Alt, Shift and Win with
+   `GetAsyncKeyState` and drops those that are up. A key-up that goes to an elevated window never reaches the hook, and a modifier
+   that seemed held made CapsLock and Win+Tab pass through until it was pressed again.
 
 ## Verified on build 26200 (`scripts/takeover-smoke.ps1`)
 

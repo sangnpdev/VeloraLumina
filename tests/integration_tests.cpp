@@ -873,6 +873,57 @@ TEST(win_tap_works_after_win_was_let_go_on_another_desktop) {
     if (home) CloseDesktop(home);
     DestroyWindow(h);
 }
+TEST(caps_lock_becomes_our_chord_and_stays_off) {
+    HWND h = CreateWindowExW(0, L"Static", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    if (!RegisterHotKey(h, 1, MOD_CONTROL | MOD_ALT, KeyboardHook::kBridgeKey)) {
+        std::printf("  SKIPPED: VeloraLumina is running and has this chord\n");
+        DestroyWindow(h);
+        return;
+    }
+    const auto press = [](WORD vk, bool up) {
+        INPUT i{};
+        i.type = INPUT_KEYBOARD;
+        i.ki.wVk = vk;
+        i.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
+        CHECK(SendInput(1, &i, sizeof(INPUT)) == 1);
+        Sleep(60);
+    };
+    const auto tap = [&] { press(VK_CAPITAL, false); press(VK_CAPITAL, true); };
+    const auto lit = [] {  // a new thread has no stale key state
+        bool on = false;
+        std::thread([&] { on = GetKeyState(VK_CAPITAL) & 1; }).join();
+        return on;
+    };
+    const auto chords = [&] {
+        int n = 0;
+        for (MSG m; PeekMessageW(&m, h, WM_HOTKEY, WM_HOTKEY, PM_REMOVE);) ++n;
+        return n;
+    };
+    const bool before = lit();
+    if (!before) tap();
+    CHECK(lit());
+    pump(50);
+    KeyboardHook hook;
+    CHECK(hook.start(true));
+    KeyboardHook::takeCapsLock(true);
+    Sleep(100);
+    CHECK(!lit());  // switched off: the key alone no longer can
+    CHECK(chords() == 0);
+    tap();
+    CHECK(chords() == 1);
+    CHECK(!lit());
+    press(VK_SHIFT, false);
+    tap();
+    press(VK_SHIFT, true);
+    CHECK(chords() == 0);
+    CHECK(lit());  // Shift+CapsLock is the old key
+    KeyboardHook::takeCapsLock(false);
+    hook.stop();
+    if (lit() != before) tap();
+    CHECK(lit() == before);
+    DestroyWindow(h);
+}
+
 
 // Our chord holds Alt for a moment. The desktop shortcut sent right after it took that for the user's Alt and pressed it again for good:
 // from then on S opened a menu in the app in front. The arrow points where there is no desktop, so nothing is switched.

@@ -12,7 +12,7 @@ constexpr UINT kMsgForgetKeys = WM_APP + 2;
 // The hook procedure has no context parameter; one hook per process.
 WinTabDetector* g_detector = nullptr;
 HHOOK g_hook = nullptr;
-std::atomic<bool> g_desktopKeys{false}, g_searchKey{false}, g_searchTap{false};
+std::atomic<bool> g_desktopKeys{false}, g_searchKey{false}, g_searchTap{false}, g_capsLock{false};
 }  // namespace
 
 bool KeyboardHook::start(bool acceptInjected, bool winKeyAlone) {
@@ -35,6 +35,17 @@ void KeyboardHook::stop() {
 void KeyboardHook::takeDesktopKeys(bool on) { g_desktopKeys = on; }
 void KeyboardHook::takeSearchKey(bool on) { g_searchKey = on; }
 void KeyboardHook::takeSearchTap(bool on) { g_searchTap = on; }
+
+void KeyboardHook::takeCapsLock(bool on) {
+    if (on && !g_capsLock && GetKeyState(VK_CAPITAL) & 1) {  // the key could not switch it off any more
+        INPUT in[2]{};
+        in[0].type = in[1].type = INPUT_KEYBOARD;
+        in[0].ki.wVk = in[1].ki.wVk = VK_CAPITAL;
+        in[1].ki.dwFlags = KEYEVENTF_KEYUP;
+        if (SendInput(2, in, sizeof(INPUT)) != 2) log::lastError("SendInput(CapsLock off)");
+    }
+    g_capsLock = on;
+}
 
 void KeyboardHook::reinstall() {
     if (threadId_) PostThreadMessageW(threadId_, kMsgReinstall, 0, 0);
@@ -105,7 +116,11 @@ LRESULT CALLBACK KeyboardHook::proc(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION && g_detector) {
         const auto* k = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lp);
         const KeyEvent e{k->vkCode, wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN, (k->flags & LLKHF_INJECTED) != 0};
-        switch (g_detector->onKey(e, g_desktopKeys, g_searchKey, g_searchTap)) {
+        if (e.down) {
+            const auto held = [](int vk) { return GetAsyncKeyState(vk) < 0; };
+            g_detector->syncModifiers(held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT), held(VK_LWIN) || held(VK_RWIN));
+        }
+        switch (g_detector->onKey(e, g_desktopKeys, g_searchKey, g_searchTap, g_capsLock)) {
         case WinTabDetector::Action::Trigger:
             sendBridge(kBridgeKey);
             return 1;
