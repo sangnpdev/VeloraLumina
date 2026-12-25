@@ -1389,7 +1389,10 @@ struct SearchPanel::Impl {
         case WM_MOUSEWHEEL:
             if (open && !closing && rowCount() > 0) { moved = true; choose(selected + (GET_WHEEL_DELTA_WPARAM(wp) > 0 ? -1 : 1)); }
             return 0;
-        case WM_DPICHANGED: case WM_DISPLAYCHANGE: hide(false); return 0;
+        case WM_DPICHANGED:
+            if (HIWORD(wp) / 96.0 == scale) return 0;  // late news of show(): it opened on another monitor than the last time
+            [[fallthrough]];
+        case WM_DISPLAYCHANGE: hide(false); return 0;
         case WM_CLOSE: hide(true); return 0;
         }
         return DefWindowProcW(hwnd, msg, wp, lp);
