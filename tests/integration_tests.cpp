@@ -9,6 +9,7 @@
 #include <string>
 
 #include "app/autostart.h"
+#include "app/hot_corners.h"
 #include "diagnostics/log.h"
 #include "desktop/virtual_desktop_provider.h"
 #include "effects/effects_assets.h"
@@ -116,6 +117,54 @@ HWND makeDest() {
     return CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, wc.lpszClassName, L"dest", WS_POPUP, 0, 0, 400, 300, nullptr, nullptr, nullptr, nullptr);
 }
 }  // namespace
+
+// The top bar of a dock program is topmost too, and came to lie over the corner.
+TEST(hot_corner_comes_back_over_a_topmost_window_of_another_program) {
+    MONITORINFO mi{sizeof mi};
+    GetMonitorInfoW(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY), &mi);
+    const POINT corner{mi.rcMonitor.right - 1, mi.rcMonitor.bottom - 1};
+    HotCorners corners;
+    corners.configure(GetModuleHandleW(nullptr), {"off", "off", "off", "overview"}, [](const std::string&) {});
+    const auto ours = [&] {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(WindowFromPoint(corner), &pid);
+        return pid == GetCurrentProcessId();
+    };
+    const auto wait = [&](bool want) {
+        for (int i = 0; i < 100 && ours() != want; ++i) pump(20);
+        return ours() == want;
+    };
+    CHECK(wait(true));
+    Spawned bar(1);
+    WindowManager wm;
+    wm.init();
+    HWND h = nullptr;
+    for (const auto& w : wm.enumerate(benchOnly())) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(w.hwnd, &pid);
+        if (pid == bar.pi.dwProcessId) h = w.hwnd;
+    }
+    CHECK(h != nullptr);
+    const auto cover = [&] {
+        SetWindowPos(h, HWND_TOPMOST, corner.x - 200, corner.y - 100, 300, 200, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        for (int i = 0; i < 50 && ours(); ++i) Sleep(2);  // no messages: the corner cannot answer yet
+        CHECK(!ours());
+    };
+    pump(900);  // the foreground change of the new window is over
+    cover();
+    { Spawned other(1); CHECK(wait(true)); }  // another window came to the front
+    pump(900);
+    Spawned late(1);
+    cover();  // the bar answers a moment later
+    CHECK(wait(true));
+    HWND own = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"Static", L"", WS_POPUP | WS_VISIBLE | SS_NOTIFY, corner.x - 50, corner.y - 50, 51, 51, nullptr, nullptr, nullptr, nullptr);
+    SetWindowPos(own, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    corners.keepOnTop();
+    CHECK(WindowFromPoint(corner) == own);  // the open overview stays above
+    DestroyWindow(own);
+    corners.stop();
+    CHECK(wait(false));
+}
 
 TEST(enumerate_finds_other_process_windows_in_z_order) {
     WindowManager wm;
@@ -824,55 +873,6 @@ TEST(win_tap_becomes_our_search_chord_and_keeps_start_closed) {
     DestroyWindow(h);
 }
 
-// Win+L: the lock screen is another desktop, so the hook never sees the Win key-up. The first tap afterwards must still work.
-TEST(win_tap_works_after_win_was_let_go_on_another_desktop) {
-    HWND h = CreateWindowExW(0, L"Static", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
-    if (!RegisterHotKey(h, 1, MOD_WIN | MOD_CONTROL | MOD_ALT, KeyboardHook::kSearchKey)) {
-        std::printf("  SKIPPED: VeloraLumina is running and has this chord\n");
-        DestroyWindow(h);
-        return;
-    }
-    static const auto press = [](WORD vk, bool up) {
-        INPUT i{};
-        i.type = INPUT_KEYBOARD;
-        i.ki.wVk = vk;
-        i.ki.dwFlags = (up ? KEYEVENTF_KEYUP : 0) | (vk == VK_LWIN ? KEYEVENTF_EXTENDEDKEY : 0);
-        CHECK(SendInput(1, &i, sizeof(INPUT)) == 1);
-        Sleep(60);
-    };
-    const HDESK home = OpenInputDesktop(0, FALSE, DESKTOP_SWITCHDESKTOP);
-    static HDESK away = nullptr;
-    away = CreateDesktopW(L"mc_test_lock", nullptr, nullptr, 0, GENERIC_ALL, nullptr);
-    CHECK(home && away);
-    KeyboardHook hook;
-    CHECK(hook.start(true));
-    KeyboardHook::takeSearchTap(true);
-    if (home && away) {
-        press(VK_LWIN, false);
-        press(VK_F20, false);  // stands for the L: any key that makes it a chord
-        press(VK_F20, true);
-        CHECK(SwitchDesktop(away));
-        std::thread([] {
-            CHECK(SetThreadDesktop(away));
-            press(VK_LWIN, true);
-        }).join();
-        CHECK(SwitchDesktop(home));
-        Sleep(200);
-        for (MSG m; PeekMessageW(&m, h, WM_HOTKEY, WM_HOTKEY, PM_REMOVE);) {}
-        press(VK_LWIN, false);
-        press(VK_LWIN, true);
-        Sleep(300);
-    }
-    int got = 0;
-    for (MSG m; PeekMessageW(&m, h, WM_HOTKEY, WM_HOTKEY, PM_REMOVE);) ++got;
-    KeyboardHook::takeSearchTap(false);
-    hook.stop();
-    CHECK(got == 1);
-    CHECK(GetAsyncKeyState(VK_LWIN) >= 0);
-    if (away) CloseDesktop(away);
-    if (home) CloseDesktop(home);
-    DestroyWindow(h);
-}
 TEST(caps_lock_becomes_our_chord_and_stays_off) {
     HWND h = CreateWindowExW(0, L"Static", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
     if (!RegisterHotKey(h, 1, MOD_CONTROL | MOD_ALT, KeyboardHook::kBridgeKey)) {
@@ -924,6 +924,55 @@ TEST(caps_lock_becomes_our_chord_and_stays_off) {
     DestroyWindow(h);
 }
 
+// Win+L: the lock screen is another desktop, so the hook never sees the Win key-up. The first tap afterwards must still work.
+TEST(win_tap_works_after_win_was_let_go_on_another_desktop) {
+    HWND h = CreateWindowExW(0, L"Static", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    if (!RegisterHotKey(h, 1, MOD_WIN | MOD_CONTROL | MOD_ALT, KeyboardHook::kSearchKey)) {
+        std::printf("  SKIPPED: VeloraLumina is running and has this chord\n");
+        DestroyWindow(h);
+        return;
+    }
+    static const auto press = [](WORD vk, bool up) {
+        INPUT i{};
+        i.type = INPUT_KEYBOARD;
+        i.ki.wVk = vk;
+        i.ki.dwFlags = (up ? KEYEVENTF_KEYUP : 0) | (vk == VK_LWIN ? KEYEVENTF_EXTENDEDKEY : 0);
+        CHECK(SendInput(1, &i, sizeof(INPUT)) == 1);
+        Sleep(60);
+    };
+    const HDESK home = OpenInputDesktop(0, FALSE, DESKTOP_SWITCHDESKTOP);
+    static HDESK away = nullptr;
+    away = CreateDesktopW(L"mc_test_lock", nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+    CHECK(home && away);
+    KeyboardHook hook;
+    CHECK(hook.start(true));
+    KeyboardHook::takeSearchTap(true);
+    if (home && away) {
+        press(VK_LWIN, false);
+        press(VK_F20, false);  // stands for the L: any key that makes it a chord
+        press(VK_F20, true);
+        CHECK(SwitchDesktop(away));
+        std::thread([] {
+            CHECK(SetThreadDesktop(away));
+            press(VK_LWIN, true);
+        }).join();
+        CHECK(SwitchDesktop(home));
+        Sleep(200);
+        for (MSG m; PeekMessageW(&m, h, WM_HOTKEY, WM_HOTKEY, PM_REMOVE);) {}
+        press(VK_LWIN, false);
+        press(VK_LWIN, true);
+        Sleep(300);
+    }
+    int got = 0;
+    for (MSG m; PeekMessageW(&m, h, WM_HOTKEY, WM_HOTKEY, PM_REMOVE);) ++got;
+    KeyboardHook::takeSearchTap(false);
+    hook.stop();
+    CHECK(got == 1);
+    CHECK(GetAsyncKeyState(VK_LWIN) >= 0);
+    if (away) CloseDesktop(away);
+    if (home) CloseDesktop(home);
+    DestroyWindow(h);
+}
 
 // Our chord holds Alt for a moment. The desktop shortcut sent right after it took that for the user's Alt and pressed it again for good:
 // from then on S opened a menu in the app in front. The arrow points where there is no desktop, so nothing is switched.

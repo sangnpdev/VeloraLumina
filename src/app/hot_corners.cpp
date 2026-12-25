@@ -9,6 +9,8 @@ namespace {
 constexpr wchar_t kCornerClass[] = L"VeloraHotCornerTrigger";
 constexpr int kCornerSizePx = 2;
 constexpr ULONGLONG kCooldownMs = 650;
+constexpr UINT kSettleMs = 700;  // a dock comes back up a moment after the foreground changed
+HotCorners* g_corners = nullptr;  // one per app; the hook and the timer carry no context
 
 }  // namespace
 
@@ -98,6 +100,33 @@ void HotCorners::configure(HINSTANCE inst, const std::array<std::string, 4>& act
         }
     }
     reposition();
+    g_corners = this;
+    foregroundHook_ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, &HotCorners::onForeground, 0, 0, WINEVENT_OUTOFCONTEXT);
+}
+
+void HotCorners::onForeground(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) {
+    if (!g_corners) return;
+    g_corners->keepOnTop();
+    g_corners->settleTimer_ = SetTimer(nullptr, g_corners->settleTimer_, kSettleMs, &HotCorners::onSettled);
+}
+
+void HotCorners::onSettled(HWND, UINT, UINT_PTR id, DWORD) {
+    KillTimer(nullptr, id);
+    if (!g_corners) return;
+    g_corners->settleTimer_ = 0;
+    g_corners->keepOnTop();
+}
+
+void HotCorners::keepOnTop() {
+    for (const auto& s : slots_) {
+        RECT r{};
+        if (!s.hwnd || !GetWindowRect(s.hwnd, &r)) continue;
+        const HWND above = WindowFromPoint({r.left, r.top});
+        DWORD pid = 0;
+        if (above) GetWindowThreadProcessId(above, &pid);
+        if (above == s.hwnd || pid == GetCurrentProcessId()) continue;  // the open overview stays above
+        SetWindowPos(s.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+    }
 }
 
 void HotCorners::reposition() {
@@ -116,6 +145,11 @@ void HotCorners::reposition() {
 }
 
 void HotCorners::stop() {
+    if (foregroundHook_) UnhookWinEvent(foregroundHook_);
+    if (settleTimer_) KillTimer(nullptr, settleTimer_);
+    foregroundHook_ = nullptr;
+    settleTimer_ = 0;
+    if (g_corners == this) g_corners = nullptr;
     for (auto& s : slots_) {
         if (s.hwnd) {
             DestroyWindow(s.hwnd);

@@ -7,6 +7,8 @@ Read `docs/architecture/system-design.md` and `docs/decisions/` before changing 
 - **Thread ownership.** Every `HTHUMBNAIL`, the D3D11 device and the DComp device live on the
   compositor thread (`src/rendering/compositor_thread.cpp`). The UI thread only sends commands.
   Do not call DWM thumbnail or DComp APIs from the UI thread.
+- **Hot corners** (`src/app/hot_corners.cpp`) keep one global foreground hook and a one-shot 700 ms timer, only while a corner is on: a topmost
+  window of another program (the bar of MyDockFinder) can come to lie over the 2x2 px window. No mouse hook, no global reorder hook.
 - **No idle work.** The compositor thread blocks on an event while idle. Do not add timers,
   polling or a capture loop. Window changes come from `SetWinEventHook`, only while the overview
   is open. The one opt-in exception is the experimental traffic lights on app windows

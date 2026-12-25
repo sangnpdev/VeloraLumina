@@ -560,7 +560,7 @@ void App::applyHotCorners() {
     hotCorners_.configure(GetModuleHandleW(nullptr), actions, [this](const std::string& action) {
         if (action == "overview") {
             if (state_ == State::Open || state_ == State::Opening) close(previous_, "hot corner");
-            else { appFilter_.clear(); open(); }
+            else { log::write("open: hot corner"); appFilter_.clear(); open(); }
         } else if (action == "appExpose") {
             if (state_ == State::Open || state_ == State::Opening) close(previous_, "hot corner");
             else openAppExpose();
