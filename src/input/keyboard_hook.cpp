@@ -9,11 +9,13 @@ namespace mc {
 namespace {
 constexpr UINT kMsgReinstall = WM_APP + 1;  // thread messages to the hook thread
 constexpr UINT kMsgForgetKeys = WM_APP + 2;
+constexpr UINT kMsgJoinSwitch = WM_APP + 3;
 // The hook procedure has no context parameter; one hook per process.
 WinTabDetector* g_detector = nullptr;
 HHOOK g_hook = nullptr;
 std::atomic<bool> g_desktopKeys{false}, g_searchKey{false}, g_searchTap{false}, g_capsLock{false};
 std::atomic<HWND> g_switcher{nullptr};
+std::atomic<bool> g_chord{false};  // a chord is being sent, or must not be
 }  // namespace
 
 bool KeyboardHook::start(bool acceptInjected, bool winKeyAlone) {
@@ -37,6 +39,12 @@ void KeyboardHook::takeDesktopKeys(bool on) { g_desktopKeys = on; }
 void KeyboardHook::takeSearchKey(bool on) { g_searchKey = on; }
 void KeyboardHook::takeSearchTap(bool on) { g_searchTap = on; }
 void KeyboardHook::takeAltTab(HWND w) { g_switcher = w; }
+bool KeyboardHook::takesAltTab() { return g_switcher != nullptr; }
+
+KeyboardHook::Quiet::Quiet() {
+    for (int i = 0; i < 100 && g_chord.exchange(true); ++i) Sleep(1);  // the hook holds it for some milliseconds at most
+}
+KeyboardHook::Quiet::~Quiet() { g_chord = false; }
 
 void KeyboardHook::takeCapsLock(bool on) {
     if (on && !g_capsLock && GetKeyState(VK_CAPITAL) & 1) {  // the key could not switch it off any more
@@ -55,6 +63,10 @@ void KeyboardHook::reinstall() {
 
 void KeyboardHook::forgetKeys() {
     if (threadId_) PostThreadMessageW(threadId_, kMsgForgetKeys, 0, 0);
+}
+
+void KeyboardHook::joinSwitch() {
+    if (threadId_) PostThreadMessageW(threadId_, kMsgJoinSwitch, 0, 0);
 }
 
 void KeyboardHook::run(bool acceptInjected, bool winKeyAlone) {
@@ -81,6 +93,7 @@ void KeyboardHook::run(bool acceptInjected, bool winKeyAlone) {
     while (GetMessageW(&msg, nullptr, 0, 0) > 0)
         if (msg.message == kMsgReinstall && !msg.hwnd) install();
         else if (msg.message == kMsgForgetKeys && !msg.hwnd) detector.forgetKeys();
+        else if (msg.message == kMsgJoinSwitch && !msg.hwnd) detector.joinSwitch();
         else DispatchMessageW(&msg);
 
     if (desktopSwitch) UnhookWinEvent(desktopSwitch);
@@ -92,7 +105,8 @@ void KeyboardHook::run(bool acceptInjected, bool winKeyAlone) {
     log::write("keyboard hook removed");
 }
 
-void KeyboardHook::sendBridge(WORD bridge, WORD modUp) {
+bool KeyboardHook::sendBridge(WORD bridge, WORD modUp) {
+    if (g_chord.exchange(true)) return false;
     // Ctrl+Alt+`bridge`; modifiers the user already holds are left alone (same rule as desktop shortcuts).
     // modUp: a Win or Alt key whose key-up the hook swallowed; it is released after the chord.
     std::vector<INPUT> in;
@@ -111,7 +125,10 @@ void KeyboardHook::sendBridge(WORD bridge, WORD modUp) {
     if (!altHeld) key(VK_MENU, true);
     if (!ctrlHeld) key(VK_CONTROL, true);
     if (modUp) key(modUp, true);
-    if (SendInput(UINT(in.size()), in.data(), sizeof(INPUT)) != in.size()) log::lastError("SendInput(bridge chord)");
+    const UINT sent = SendInput(UINT(in.size()), in.data(), sizeof(INPUT));
+    g_chord = false;
+    if (sent != in.size()) log::lastError("SendInput(bridge chord)");
+    return sent != 0;
 }
 
 LRESULT CALLBACK KeyboardHook::proc(int code, WPARAM wp, LPARAM lp) {
@@ -129,8 +146,8 @@ LRESULT CALLBACK KeyboardHook::proc(int code, WPARAM wp, LPARAM lp) {
             sendBridge(kBridgeKey);
             return 1;
         case WinTabDetector::Action::TriggerWinUp:
-            sendBridge(kBridgeKey, WORD(k->vkCode));  // chord first, then the Win key-up: the shell keeps Start closed
-            return 1;
+            if (sendBridge(kBridgeKey, WORD(k->vkCode))) return 1;  // chord first, then the Win key-up: the shell keeps Start closed
+            break;
         case WinTabDetector::Action::DesktopPrev:
             sendBridge(kDesktopPrevKey);
             return 1;
@@ -141,13 +158,15 @@ LRESULT CALLBACK KeyboardHook::proc(int code, WPARAM wp, LPARAM lp) {
             sendBridge(kSearchKey);
             return 1;
         case WinTabDetector::Action::SearchWinUp:
-            sendBridge(kSearchKey, WORD(k->vkCode));
-            return 1;
+            if (sendBridge(kSearchKey, WORD(k->vkCode))) return 1;
+            break;
         case WinTabDetector::Action::Swallow:
+            // Windows saw this key go down (in front of an elevated window, say), so it must see it go up.
+            if (!e.down && GetAsyncKeyState(int(k->vkCode)) < 0) break;
             return 1;
         case WinTabDetector::Action::SwitchCommit:
-            sendBridge(kSwitchKey, WORD(k->vkCode));
-            return 1;
+            if (sendBridge(kSwitchKey, WORD(k->vkCode))) return 1;
+            break;
         case WinTabDetector::Action::Pass:
             break;
         default:  // the other keys of the switcher

@@ -37,7 +37,7 @@ std::wstring widen(const std::string& utf8) {
 constexpr int kHotkeyId = 1, kHotkeyBridgeWin = 2, kHotkeyBridge = 3, kHotkeyAppExpose = 4,
               kHotkeyDesktopPrevWin = 5, kHotkeyDesktopPrev = 6, kHotkeyDesktopNextWin = 7, kHotkeyDesktopNext = 8,
               kHotkeySearchWin = 19, kHotkeySearch = 20,
-              kHotkeySwitch = 21, kHotkeySwitchShift = 22;
+              kHotkeySwitch = 21, kHotkeySwitchShift = 22, kHotkeyFocus = 23, kHotkeyFocusShift = 24;
 constexpr int kHotkeyTileLeft = 10, kHotkeyTileRight = 11, kHotkeyTileUp = 12, kHotkeyTileDown = 13, kHotkeyTileCenter = 14,
               kHotkeyTilePin = 15, kHotkeyTileNextMon = 16, kHotkeySameAppNext = 17, kHotkeySameAppPrev = 18;
 
@@ -626,6 +626,10 @@ void App::startTakeover() {
     if (!searchKey_) log::lastError("RegisterHotKey(bridge Ctrl+Alt+F20): Win+S stays with Windows");
     switchKey_ = RegisterHotKey(overlay_, kHotkeySwitch, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, KeyboardHook::kSwitchKey) &&
                  RegisterHotKey(overlay_, kHotkeySwitchShift, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, KeyboardHook::kSwitchKey);
+    UnregisterHotKey(overlay_, kHotkeyFocus);
+    UnregisterHotKey(overlay_, kHotkeyFocusShift);
+    RegisterHotKey(overlay_, kHotkeyFocus, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, KeyboardHook::kFocusKey);
+    RegisterHotKey(overlay_, kHotkeyFocusShift, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, KeyboardHook::kFocusKey);
     if (!switchKey_) log::lastError("RegisterHotKey(bridge Ctrl+Alt+F19): Alt+Tab stays with Windows");
     if (!hook_.start(opt_.hookAcceptInjected, cfg_.winKeyAlone)) log::write("Win+Tab takeover unavailable: hook not installed");
     updateDesktopKeys();
@@ -643,7 +647,7 @@ void App::updateDesktopKeys() {
 }
 
 void App::configureSwitcher() {
-    switcher_.configure(GetModuleHandleW(nullptr), cfg_.appSwitcher, [this] { return wm_.enumerate(rules_); });
+    switcher_.configure(GetModuleHandleW(nullptr), cfg_.appSwitcher, [this] { return wm_.enumerate(rules_); }, [this] { hook_.joinSwitch(); });
     updateDesktopKeys();
 }
 
@@ -1570,7 +1574,9 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         switcher_.key(WinTabDetector::Action(wp));
         return 0;
     case WM_HOTKEY:
+        { const KeyboardHook::Quiet wait; }  // until the key-ups of our chord are through
         if (wp == kHotkeySwitch || wp == kHotkeySwitchShift) { switcher_.commit(); return 0; }
+        if (wp == kHotkeyFocus || wp == kHotkeyFocusShift) { switcher_.takeFocus(); return 0; }
         if (std::exchange(swipeOpens_, false) && (wp == kHotkeyBridge || wp == kHotkeyBridgeWin) && state_ == State::Idle) {
             log::write("open: three fingers");
             appFilter_.clear();
@@ -1951,7 +1957,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         trayFlyout_.close();
         search_.configure(nullptr, false, {}, {});
         KeyboardHook::takeAltTab(nullptr);
-        switcher_.configure(nullptr, false, {});
+        switcher_.configure(nullptr, false, {}, {});
         touchpad_.stop();
         restorer_.stop();
         decorate_.close();
@@ -1963,7 +1969,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         hook_.stop();  // give Win+Tab back to Windows first
         tray_.remove();
         comp_.stop();  // thumbnails must be unregistered while their destination window still exists
-        for (int id : {kHotkeyId, kHotkeyBridgeWin, kHotkeyBridge, kHotkeyAppExpose, kHotkeyDesktopPrevWin, kHotkeyDesktopPrev, kHotkeyDesktopNextWin, kHotkeyDesktopNext, kHotkeySearchWin, kHotkeySearch, kHotkeySwitch, kHotkeySwitchShift,
+        for (int id : {kHotkeyId, kHotkeyBridgeWin, kHotkeyBridge, kHotkeyAppExpose, kHotkeyDesktopPrevWin, kHotkeyDesktopPrev, kHotkeyDesktopNextWin, kHotkeyDesktopNext, kHotkeySearchWin, kHotkeySearch, kHotkeySwitch, kHotkeySwitchShift, kHotkeyFocus, kHotkeyFocusShift,
                        kHotkeyTileLeft, kHotkeyTileRight, kHotkeyTileUp, kHotkeyTileDown, kHotkeyTileCenter,
                        kHotkeyTilePin, kHotkeyTileNextMon, kHotkeySameAppNext, kHotkeySameAppPrev}) UnregisterHotKey(overlay_, id);
         PostQuitMessage(0);

@@ -40,6 +40,8 @@ public:
     // hook when an elevated window is in front, and it would count as held until it is pressed again.
     void syncModifiers(bool ctrl, bool alt, bool shift, bool win);
     // The input desktop changed (lock screen, UAC, Ctrl+Alt+Del): key-ups over there never reach us, so nothing counts as held.
+    // Windows' own switcher came up, since an elevated window hid Alt and Tab from us, and ours takes over: Alt is down.
+    void joinSwitch() { alt_ = switching_ = true; }
     void forgetKeys() { *this = WinTabDetector(acceptInjected_, winKeyAlone_); }
 
 private:
@@ -50,6 +52,7 @@ private:
     bool searchSwallowed_ = false;      // same for S
     bool capsSwallowed_ = false;        // same for CapsLock
     bool switching_ = false;            // Alt is down and Tab came with it
+    std::uint32_t last_ = 0;            // the last key that went down: only that one repeats
     std::array<bool, 256> eaten_{};     // keys that went down while switching: their key-up is swallowed too
     bool tabSwallowed_ = false;  // the Tab key-down was swallowed: swallow its repeats and key-up too
 };

@@ -116,6 +116,8 @@ bool WindowManager::activate(HWND hwnd) {
         log::write("activate: SetForegroundWindow(%p) refused", static_cast<void*>(hwnd));
         return false;
     }
+    // Windows refuses ShowWindow on an elevated window, but not this. Otherwise it gets the keys and nobody sees it.
+    if (IsIconic(hwnd)) PostMessageW(hwnd, WM_SYSCOMMAND, SC_RESTORE, 0);
     return true;
 }
 

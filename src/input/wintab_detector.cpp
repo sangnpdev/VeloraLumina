@@ -28,9 +28,11 @@ WinTabDetector::Action WinTabDetector::onKey(const KeyEvent& e, bool desktopKeys
     if (e.injected && !acceptInjected_) return Action::Pass;
 
     if (switching_ && !alt_) switching_ = false;  // its key-up went to an elevated window
-    if (e.vk < eaten_.size() && eaten_[e.vk] && (!e.down || !switching_)) {
-        eaten_[e.vk] = e.down;  // still held: its repeats are not for the next app either
-        return Action::Swallow;
+    const bool repeat = e.down && e.vk == last_;
+    if (e.down) last_ = e.vk;
+    if (e.vk < eaten_.size() && eaten_[e.vk]) {
+        if (!e.down || !repeat) eaten_[e.vk] = false;  // pressed anew: its key-up went to an elevated window
+        if (!e.down || (repeat && !switching_)) return Action::Swallow;  // still held: its repeats are not for the next app either
     }
     if (switching_ && isAlt(e.vk) && !e.down) {
         switching_ = alt_ = false;

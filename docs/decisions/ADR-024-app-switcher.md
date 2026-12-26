@@ -25,8 +25,19 @@ and the windows of the chosen app are a second step. Windows has no setting for 
 7. **Names and icons come from a short-lived thread** and are kept; the shell can take long for the first ones.
 8. **A 200 ms timer runs only while switching.** Nobody tells us when Alt goes up in front of an elevated window, or when a window closes.
 
+9. **Nothing comes to the front while a chord is on its way** (`KeyboardHook::Quiet`). `WM_HOTKEY` arrives 2 to 9 ms before the
+   key-ups of its chord. When we brought an elevated window to the front in that time, Windows dropped those key-ups, and Ctrl and
+   Alt stayed down for every app until the next lock screen.
+10. **A key-up is swallowed only if Windows did not see the key go down.** Windows' switcher had seen Tab, we took its key-up, and
+    Tab stayed down.
+11. **A minimized elevated window is restored with `WM_SYSCOMMAND`.** Windows refuses `ShowWindow` on it but does give it the focus,
+    so all typing went into a window that nobody saw.
+12. **With an elevated window in front, our panel takes over from Windows' switcher.** The hook is blind there, so Explorer starts its
+    own. Its window (`ForegroundStaging`, then `XamlExplorerHostIslandWindow`) comes to the front about 50 ms before it is drawn; we
+    see that through a foreground hook, which exists only while the option is on, and take the focus. From then on the keys reach us.
+    Only this way does the panel have the focus. If Microsoft renames these classes, Windows' switcher stays, as it was before.
+
 ## Consequences
 
-- With an elevated window in front the hook sees no keys, and Windows' own Alt+Tab appears.
 - `W` and `Q` send `WM_CLOSE`: an app that asks about unsaved work does so, and stays until it is answered.
 - When a chosen app has more windows than fit in one row (about 12 or more), the last ones have no picture; the arrow keys still reach them.

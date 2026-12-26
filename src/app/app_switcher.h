@@ -1,6 +1,7 @@
 #pragma once
 // Alt+Tab as on a Mac (ADR-024): one row with an icon per app, and live pictures of the windows of the chosen one when it has several.
-// Never takes the focus: the keyboard hook sends the keys while Alt is down, and its chord when Alt is let go.
+// Never takes the focus: the keyboard hook sends the keys while Alt is down, and its chord when Alt is let go. The one exception:
+// an elevated window is in front. The hook is blind then, Windows' own switcher starts, and this one takes the focus from it.
 // Lives on the UI thread like the search panel, hidden and at rest until Alt+Tab.
 #include <windows.h>
 
@@ -21,9 +22,12 @@ public:
     AppSwitcher& operator=(const AppSwitcher&) = delete;
 
     // on: gets ready; off: frees everything. windows: those to choose from, top to bottom.
-    void configure(HINSTANCE inst, bool on, std::function<std::vector<WindowInfo>()> windows);
+    // join: tells the keyboard hook that Alt is down, when the switcher takes over from Windows' own.
+    void configure(HINSTANCE inst, bool on, std::function<std::vector<WindowInfo>()> windows, std::function<void()> join);
     void key(WinTabDetector::Action a);
-    void commit();  // Alt was let go: goes to the chosen window. Call it from WM_HOTKEY, which gives the right to do so.
+    // Both from WM_HOTKEY, which gives the right to change what is in front.
+    void commit();     // Alt was let go: goes to the chosen window
+    void takeFocus();  // from Windows' own switcher
     bool ready() const { return impl_ != nullptr; }
 
 private:

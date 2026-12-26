@@ -64,6 +64,9 @@ Read `docs/architecture/system-design.md` and `docs/decisions/` before changing 
 - **Touchpad** (`src/input/touchpad.cpp`, ADR-023): Raw Input only, registered only while the option is on. Never write Windows' own gesture settings.
 - **Alt+Tab** (`src/app/app_switcher.cpp`, ADR-024): the hook only posts. A key it swallowed while switching stays swallowed until its key-up;
   Alt's key-up goes out after our chord in the same `SendInput`. The 200 ms timer runs only while switching.
+  While it is on it keeps a global foreground hook, to take over from Windows' switcher in front of an elevated window.
+- **Never bring a window to the front while one of our chords is on its way** (`KeyboardHook::Quiet`): an elevated window in front makes Windows
+  drop the rest of the chord, and Ctrl and Alt stay down. Swallow a key-up only if Windows did not see its key-down.
 - Retarget animations with `AnimatedValue::springTo` / `VisualMotion::springTo` from the current
   state. Never restart a card from a stored start rect: that drops velocity and causes a jolt.
 - Integration tests must pump messages while waiting (`pump()`), and must wait for the product's

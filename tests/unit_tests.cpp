@@ -3022,7 +3022,16 @@ TEST(alt_tab_goes_to_the_switcher_until_alt_is_let_go) {
         CHECK(key(mod, true) == A::Pass && key(lalt, true) == A::Pass && key(tab, true) == A::Pass && key(tab, false) == A::Pass && key(lalt, false) == A::Pass && key(mod, false) == A::Pass);
     // a key held before Alt+Tab keeps its key-up
     CHECK(key(q, true) == A::Pass && key(lalt, true) == A::Pass && key(tab, true) == A::SwitchNext && key(q, false) == A::Pass);
+    // Tab's key-up went to an elevated window: the next Alt+Tab works at once, and so does Tab
+    key(lalt, false);
+    CHECK(key(lalt, true) == A::Pass && key(tab, true) == A::SwitchNext && key(lalt, false) == A::SwitchCommit);
+    CHECK(key(lalt, true) == A::Pass && key(tab, true) == A::SwitchNext && key(lalt, false) == A::SwitchCommit);
+    CHECK(key(q, true) == A::Pass && key(q, false) == A::Pass && key(tab, true) == A::Pass && key(tab, false) == A::Pass);
+    // Alt and Tab went to an elevated window, and the switcher takes over from Windows'
+    d.joinSwitch();
+    CHECK(key(tab, false) == A::Pass && key(tab, true) == A::SwitchNext && key(tab, false) == A::Swallow && key(lalt, false) == A::SwitchCommit);
     // Alt let go in front of an elevated window: no key is taken any more
+    CHECK(key(lalt, true) == A::Pass && key(tab, true) == A::SwitchNext);
     d.syncModifiers(false, false, false, false);
     CHECK(key(tab, false) == A::Swallow && key(q, true) == A::Pass && key(tab, true) == A::Pass);
 }

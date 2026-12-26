@@ -21,6 +21,7 @@ public:
     static constexpr WORD kDesktopPrevKey = VK_F21, kDesktopNextKey = VK_F22;  // same modifiers: Ctrl+Win+Left / Right
     static constexpr WORD kSearchKey = VK_F20;  // same modifiers: Win+S
     static constexpr WORD kSwitchKey = VK_F19;  // same modifiers (Shift too while held): Alt was let go in the app switcher
+    static constexpr WORD kFocusKey = VK_F18;   // likewise: the app switcher takes the focus from Windows' own
     static constexpr UINT kMsgSwitch = WM_APP + 47;  // wParam: WinTabDetector::Action
 
     ~KeyboardHook() { stop(); }
@@ -36,7 +37,18 @@ public:
     static void takeSearchTap(bool on);  // a lone Win tap opens the search panel
     // Alt+Tab goes to the app switcher: `w` gets kMsgSwitch for every key, and the kSwitchKey chord when Alt is let go. Null: off.
     static void takeAltTab(HWND w);
-    static void sendBridge(WORD key, WORD modUp = 0);  // our chord; its WM_HOTKEY also gives the right to come to the front
+    static bool takesAltTab();
+    void joinSwitch();  // Alt is down though the hook did not see it: the keys go to the switcher from now on
+    // Our chord; its WM_HOTKEY also gives the right to come to the front. False: not sent, so a swallowed key-up must go through.
+    static bool sendBridge(WORD key, WORD modUp = 0);
+    // While one exists no chord is on its way. WM_HOTKEY comes 2 to 9 ms before the key-ups of its chord, and Windows drops those
+    // when an elevated window has come to the front by then: Ctrl and Alt stayed down.
+    struct Quiet {
+        Quiet();
+        ~Quiet();
+        Quiet(const Quiet&) = delete;
+        Quiet& operator=(const Quiet&) = delete;
+    };
     static void takeCapsLock(bool on);   // CapsLock opens the overview; if it is lit it is switched off first
     bool active() const { return installed_; }
 

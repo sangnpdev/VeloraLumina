@@ -14,6 +14,7 @@
 #include "animation/animation.h"
 #include "app/glass_panel.h"
 #include "diagnostics/log.h"
+#include "input/keyboard_hook.h"
 #include "preview/thumbnail.h"
 #include "rendering/frame_pacer.h"
 #include "ui/switcher_layout.h"
@@ -43,6 +44,15 @@ struct AppSwitcher::Impl : GlassPanel {
     HINSTANCE inst = nullptr;
     HWND hwnd = nullptr, voice = nullptr;
     std::function<std::vector<WindowInfo>()> list;
+    std::function<void()> join;
+    HWINEVENTHOOK frontHook = nullptr;
+    HWND lastFront = nullptr;  // the last window in front that was not Windows' switcher or ours
+    HWND from = nullptr;      // in front when the switching began
+    bool taking = false;      // from Windows' switcher
+    HWND highest = nullptr;   // of the windows to choose from, those that are always on top left out
+    bool focusDue = false;    // we are about to take the focus from it
+    bool tookFocus = false;   // this time we did
+    static inline Impl* self_ = nullptr;
     bool active = false;   // between Alt+Tab and the end of it
     bool shown = false, closing = false;
     std::vector<App> apps;
@@ -93,10 +103,18 @@ struct AppSwitcher::Impl : GlassPanel {
         }
         collect();  // the icons of what is open now
         apps.clear();
+        self_ = this;
+        lastFront = GetForegroundWindow();
+        frontHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
+            [](HWINEVENTHOOK, DWORD, HWND h, LONG, LONG, DWORD, DWORD) { if (self_) self_->onFront(h); }, 0, 0, WINEVENT_OUTOFCONTEXT);
+        if (!frontHook) log::lastError("switcher: foreground hook");
         return true;
     }
 
     void destroy() {
+        if (frontHook) UnhookWinEvent(frontHook);
+        frontHook = nullptr;
+        if (self_ == this) self_ = nullptr;
         end();
         if (loader.joinable()) loader.join();
         drop();
@@ -156,6 +174,8 @@ struct AppSwitcher::Impl : GlassPanel {
     void collect() {
         apps.clear();
         const auto windows = list();
+        const auto top = std::find_if(windows.begin(), windows.end(), [](const WindowInfo& w) { return !(GetWindowLongPtrW(w.hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST); });
+        highest = top == windows.end() ? nullptr : top->hwnd;
         std::erase_if(identities, [&](const auto& i) { return std::none_of(windows.begin(), windows.end(), [&](const WindowInfo& w) { return w.hwnd == i.first; }); });
         for (const auto& w : windows) {
             const AppIdentity& a = identity(w.hwnd);
@@ -200,12 +220,62 @@ struct AppSwitcher::Impl : GlassPanel {
         return a.windows.empty() ? L"" : a.windows[0].title;
     }
 
+    // ---------- instead of Windows' own ----------
+    // Alt+Tab in front of an elevated window: the hook does not see it and Explorer starts its switcher. Its window comes to the
+    // front some 50 ms before anything is drawn. If these class names ever change, Windows' switcher simply stays.
+    void onFront(HWND h) {
+        if (h == hwnd) {
+            if (focusDue) takeOver();
+            return;
+        }
+        wchar_t name[64]{};
+        GetClassNameW(h, name, int(std::size(name)));
+        const std::wstring_view cls = name;
+        if (cls != L"ForegroundStaging" && cls != L"XamlExplorerHostIslandWindow") {
+            lastFront = h;
+            return;
+        }
+        const auto down = [](int vk) { return GetAsyncKeyState(vk) < 0; };
+        if (taking || (active && !tookFocus) || !KeyboardHook::takesAltTab() || !down(VK_MENU) || down(VK_LWIN) || down(VK_RWIN)) return;
+        if (!focusDue && down(VK_CONTROL)) return;  // Ctrl+Alt+Tab is Windows' own; later on it is the Ctrl of our chord
+        focusDue = true;
+        // Windows mostly says no, and yes once our chord has come through. The chord's WM_HOTKEY can get lost here, so our own
+        // window coming to the front counts as well.
+        if (!takeFocus()) KeyboardHook::sendBridge(KeyboardHook::kFocusKey);
+    }
+
+    bool takeFocus() {
+        if (!focusDue || (GetForegroundWindow() != hwnd && !SetForegroundWindow(hwnd))) return false;
+        takeOver();
+        return true;
+    }
+
+    void takeOver() {
+        focusDue = false;
+        if (active || taking) return;  // Explorer had taken the focus back
+        taking = true;                 // collect() lets messages in
+        begin(GetAsyncKeyState(VK_SHIFT) < 0, nullptr);
+        taking = false;
+        tookFocus = true;
+        if (!active) { end(); return; }  // nothing to choose from
+        if (GetForegroundWindow() != hwnd) SetForegroundWindow(hwnd);
+        join();
+        SetTimer(hwnd, kTimerWatch, 40, nullptr);  // Alt may be up already; Windows' answer is not to be trusted in this very moment
+    }
+
+    // The window that was in front before Explorer's. Its event does not always come, so the order on screen decides, except for
+    // a window that is always on top.
+    HWND frontBefore() const {
+        const bool onTop = IsWindowVisible(lastFront) && !IsIconic(lastFront) && GetWindowLongPtrW(lastFront, GWL_EXSTYLE) & WS_EX_TOPMOST;
+        return onTop || !highest ? lastFront : highest;
+    }
+
     // ---------- keys ----------
     void key(WinTabDetector::Action a) {
         using A = WinTabDetector::Action;
         const bool next = a == A::SwitchNext, prev = a == A::SwitchPrev;
         if (!active) {
-            if (next || prev) begin(prev);
+            if (next || prev) begin(prev, GetForegroundWindow());
             return;
         }
         switch (a) {
@@ -230,12 +300,14 @@ struct AppSwitcher::Impl : GlassPanel {
         return apps[std::size_t(pick.app)].windows[std::size_t(pick.window)].hwnd;
     }
 
-    void begin(bool reverse) {
+    void begin(bool reverse, HWND fg) {
         if (shown) hidden();  // still fading out
+        focusDue = tookFocus = false;
         collect();
+        if (!fg) fg = frontBefore();
+        from = fg;
         if (apps.empty()) return;
         // The app in front goes first: windows that are always on top are above it, but were not used last.
-        const HWND fg = GetForegroundWindow();
         bool front = false;
         for (std::size_t i = 0; i < apps.size() && !front; ++i)
             for (std::size_t k = 0; k < apps[i].windows.size() && !front; ++k)
@@ -255,12 +327,17 @@ struct AppSwitcher::Impl : GlassPanel {
     void commit() {
         if (!active) return;
         const HWND h = chosen();
-        end();
+        end(false);
+        const KeyboardHook::Quiet quiet;
         if (h && h != GetForegroundWindow()) WindowManager::activate(h);
     }
 
-    void end() {
+    void end(bool back = true) {
         active = false;
+        if (back && from && GetForegroundWindow() == hwnd) {
+            const KeyboardHook::Quiet quiet;
+            WindowManager::activate(from);
+        }
         KillTimer(hwnd, kTimerShow);
         KillTimer(hwnd, kTimerWatch);
         if (!shown || closing) return;
@@ -272,6 +349,7 @@ struct AppSwitcher::Impl : GlassPanel {
 
     // Nobody tells us when Alt goes up in front of an elevated window, or when a window closes.
     void watch() {
+        SetTimer(hwnd, kTimerWatch, kWatchMs, nullptr);
         if (GetAsyncKeyState(VK_MENU) >= 0) {
             if (GetForegroundWindow()) commit();
             else end();  // the lock screen
@@ -311,7 +389,7 @@ struct AppSwitcher::Impl : GlassPanel {
     void show() {
         KillTimer(hwnd, kTimerShow);
         if (!active || shown) return;
-        const HWND fg = GetForegroundWindow();
+        const HWND fg = from;
         GetCursorPos(&mouseAt);
         const HMONITOR mon = fg && fg != GetShellWindow() ? MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY) : MonitorFromPoint(mouseAt, MONITOR_DEFAULTTOPRIMARY);
         MONITORINFO mi{sizeof mi};
@@ -599,7 +677,7 @@ struct AppSwitcher::Impl : GlassPanel {
 AppSwitcher::AppSwitcher() = default;
 AppSwitcher::~AppSwitcher() { if (impl_) impl_->destroy(); }
 
-void AppSwitcher::configure(HINSTANCE inst, bool on, std::function<std::vector<WindowInfo>()> windows) {
+void AppSwitcher::configure(HINSTANCE inst, bool on, std::function<std::vector<WindowInfo>()> windows, std::function<void()> join) {
     if (!on) {
         if (impl_) impl_->destroy();
         impl_.reset();
@@ -609,6 +687,7 @@ void AppSwitcher::configure(HINSTANCE inst, bool on, std::function<std::vector<W
     impl_ = std::make_unique<Impl>();
     impl_->inst = inst;
     impl_->list = std::move(windows);
+    impl_->join = std::move(join);
     if (impl_->create()) return;
     impl_->destroy();
     impl_.reset();
@@ -616,5 +695,6 @@ void AppSwitcher::configure(HINSTANCE inst, bool on, std::function<std::vector<W
 
 void AppSwitcher::key(WinTabDetector::Action a) { if (impl_) impl_->key(a); }
 void AppSwitcher::commit() { if (impl_) impl_->commit(); }
+void AppSwitcher::takeFocus() { if (impl_) impl_->takeFocus(); }
 
 }  // namespace mc
