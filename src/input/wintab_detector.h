@@ -39,9 +39,9 @@ public:
     // What Windows says about the modifiers before a key-down. One that is up there is up here too: its key-up does not reach the
     // hook when an elevated window is in front, and it would count as held until it is pressed again.
     void syncModifiers(bool ctrl, bool alt, bool shift, bool win);
-    // The input desktop changed (lock screen, UAC, Ctrl+Alt+Del): key-ups over there never reach us, so nothing counts as held.
     // Windows' own switcher came up, since an elevated window hid Alt and Tab from us, and ours takes over: Alt is down.
     void joinSwitch() { alt_ = switching_ = true; }
+    // The input desktop changed (lock screen, UAC, Ctrl+Alt+Del): key-ups over there never reach us, so nothing counts as held.
     void forgetKeys() { *this = WinTabDetector(acceptInjected_, winKeyAlone_); }
 
 private:

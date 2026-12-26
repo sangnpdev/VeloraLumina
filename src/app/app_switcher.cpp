@@ -2,6 +2,7 @@
 
 #include <dwmapi.h>
 #include <shellscalingapi.h>
+#include <shlobj.h>
 #include <windowsx.h>
 
 #include <algorithm>
@@ -25,9 +26,11 @@ namespace mc {
 namespace {
 
 constexpr wchar_t kSwitcherClass[] = L"VeloraAppSwitcher";
-constexpr UINT_PTR kTimerShow = 1, kTimerWatch = 2;
+constexpr UINT_PTR kTimerShow = 1, kTimerWatch = 2, kTimerSpring = 3;
 constexpr UINT kShowMs = 90;     // a quick Alt+Tab changes the app and shows nothing
 constexpr UINT kWatchMs = 200;   // only while switching: is Alt still down, are the windows still there
+constexpr UINT kSpringMs = 450;  // something dragged rests on a card: its window comes to the front
+constexpr UINT kSpringManyMs = 900;  // on an app with several windows: time to go to one of them
 constexpr UINT kMsgLooks = WM_APP + 1;  // names and icons are here
 constexpr int kIconPx = 128;
 constexpr anim::SpringParams kMove{900.0, 0.90, 1.0, 0.0}, kSize{620.0, 0.92, 1.0, 0.0}, kAppear{700.0, 0.88, 1.0, 0.0};
@@ -36,6 +39,70 @@ constexpr anim::SpringParams kMove{900.0, 0.90, 1.0, 0.0}, kSize{620.0, 0.92, 1.
 
 struct AppSwitcher::Impl : GlassPanel {
     struct Look { std::wstring name; Pixels icon; };
+    // Something is dragged over the panel. OLE asks whoever is below the pointer, since the program it comes from has the mouse.
+    // Nothing is dropped here: the panel brings a window to the front, and the drag goes on over there.
+    struct DropTarget final : IDropTarget {
+        Impl* s;
+        ComPtr<IDropTargetHelper> image;  // draws what is dragged above our window
+        ComPtr<IDataObject> dragged;
+        explicit DropTarget(Impl* owner) : s(owner) {}
+        STDMETHODIMP QueryInterface(REFIID id, void** out) override {
+            *out = id == IID_IUnknown || id == IID_IDropTarget ? this : nullptr;
+            return *out ? S_OK : E_NOINTERFACE;
+        }
+        STDMETHODIMP_(ULONG) AddRef() override { return 2; }  // lives as long as the switcher
+        STDMETHODIMP_(ULONG) Release() override { return 1; }
+        STDMETHODIMP DragEnter(IDataObject* data, DWORD, POINTL at, DWORD* effect) override {
+            answer(effect);
+            POINT p{at.x, at.y};
+            dragged = data;
+            label(DROPIMAGE_NOIMAGE);
+            if (!image) CoCreateInstance(CLSID_DragDropHelper, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&image));
+            if (image) image->DragEnter(s->hwnd, data, &p, *effect);
+            s->dragging = true;
+            s->dragOver(p);
+            return S_OK;
+        }
+        STDMETHODIMP DragOver(DWORD, POINTL at, DWORD* effect) override {
+            answer(effect);
+            POINT p{at.x, at.y};
+            if (image) image->DragOver(&p, *effect);
+            s->dragOver(p);
+            return S_OK;
+        }
+        STDMETHODIMP DragLeave() override {
+            if (image) image->DragLeave();
+            label(DROPIMAGE_INVALID);
+            dragged.Reset();
+            s->rest(-1, -1);
+            s->dragging = false;
+            return S_OK;
+        }
+        STDMETHODIMP Drop(IDataObject* data, DWORD, POINTL at, DWORD* effect) override {
+            *effect = DROPEFFECT_NONE;  // the file stays where it is
+            POINT p{at.x, at.y};
+            if (image) image->Drop(data, &p, *effect);
+            dragged.Reset();
+            if (s->restApp >= 0 || s->restWindow >= 0) s->spring();
+            s->dragging = false;
+            return S_OK;
+        }
+        // Without this the shell writes "Copy" below the picture, and nothing is copied here. INVALID: the next window decides.
+        void label(DROPIMAGETYPE type) {
+            const HGLOBAL mem = GlobalAlloc(GHND, sizeof(DROPDESCRIPTION));
+            if (!mem) return;
+            static_cast<DROPDESCRIPTION*>(GlobalLock(mem))->type = type;
+            GlobalUnlock(mem);
+            FORMATETC f{CLIPFORMAT(RegisterClipboardFormatW(CFSTR_DROPDESCRIPTION)), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+            STGMEDIUM m{};
+            m.tymed = TYMED_HGLOBAL;
+            m.hGlobal = mem;
+            if (FAILED(dragged->SetData(&f, &m, TRUE))) GlobalFree(mem);  // not from the shell: it has no such text
+        }
+        // Anything but "none", which would show the pointer for "not allowed".
+        static void answer(DWORD* effect) { *effect = *effect & DROPEFFECT_COPY ? DROPEFFECT_COPY : *effect & (DROPEFFECT_LINK | DROPEFFECT_MOVE); }
+    };
+
     struct App {
         std::wstring key, id, exe;
         std::vector<WindowInfo> windows;
@@ -61,6 +128,11 @@ struct AppSwitcher::Impl : GlassPanel {
     double wide = 0, tall = 0;  // the largest the panel becomes this time
     RECT work{};
     POINT mouseAt{};
+    DropTarget dropTarget{this};
+    bool ole = false;
+    bool dragging = false;          // over the panel
+    bool dragMoved = false;         // since the panel came up
+    int restApp = -1, restWindow = -1;  // the card that what is dragged rests on
 
     std::map<HWND, std::pair<DWORD, AppIdentity>> identities;  // with the process, since handles are used again
     std::map<std::wstring, Look> looks;
@@ -101,6 +173,8 @@ struct AppSwitcher::Impl : GlassPanel {
             log::write("ERROR switcher: composition 0x%08lX", static_cast<unsigned long>(e.code()));
             return false;
         }
+        ole = SUCCEEDED(OleInitialize(nullptr));
+        if (const HRESULT hr = RegisterDragDrop(hwnd, &dropTarget); FAILED(hr)) log::check(hr, "switcher: RegisterDragDrop");
         collect();  // the icons of what is open now
         apps.clear();
         self_ = this;
@@ -118,8 +192,14 @@ struct AppSwitcher::Impl : GlassPanel {
         end();
         if (loader.joinable()) loader.join();
         drop();
-        if (hwnd) DestroyWindow(hwnd);
+        if (hwnd) {
+            RevokeDragDrop(hwnd);
+            DestroyWindow(hwnd);
+        }
         hwnd = voice = nullptr;
+        dropTarget.image.Reset();
+        if (ole) OleUninitialize();
+        ole = false;
     }
 
     void build() {
@@ -278,6 +358,7 @@ struct AppSwitcher::Impl : GlassPanel {
             if (next || prev) begin(prev, GetForegroundWindow());
             return;
         }
+        rest(-1, -1);
         switch (a) {
         case A::SwitchNext: case A::SwitchPrev: pick.tab(prev); break;
         case A::SwitchLeft: pick.side(-1); break;
@@ -340,9 +421,10 @@ struct AppSwitcher::Impl : GlassPanel {
         }
         KillTimer(hwnd, kTimerShow);
         KillTimer(hwnd, kTimerWatch);
+        rest(-1, -1);
         if (!shown || closing) return;
         closing = true;
-        if (reduced()) appear.jump(0);
+        if (reduced() || dragging) appear.jump(0);  // the drop is for the window below
         else appear.easeTo(0, now(), 0.09, anim::easing::easeOut);
         step();
     }
@@ -367,6 +449,7 @@ struct AppSwitcher::Impl : GlassPanel {
                 }
         if (apps.empty()) { end(); return; }
         if (!gone || !shown) return;
+        rest(-1, -1);
         thumbs.clear();
         thumbsOf = -1;
         guarded([&] { drawIcons(); });
@@ -391,7 +474,9 @@ struct AppSwitcher::Impl : GlassPanel {
         if (!active || shown) return;
         const HWND fg = from;
         GetCursorPos(&mouseAt);
-        const HMONITOR mon = fg && fg != GetShellWindow() ? MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY) : MonitorFromPoint(mouseAt, MONITOR_DEFAULTTOPRIMARY);
+        const bool held = GetAsyncKeyState(VK_LBUTTON) < 0 || GetAsyncKeyState(VK_RBUTTON) < 0;  // a drag: the panel comes to the pointer
+        dragMoved = false;
+        const HMONITOR mon = !held && fg && fg != GetShellWindow() ? MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY) : MonitorFromPoint(mouseAt, MONITOR_DEFAULTTOPRIMARY);
         MONITORINFO mi{sizeof mi};
         GetMonitorInfoW(mon, &mi);
         work = mi.rcWork;
@@ -625,11 +710,9 @@ struct AppSwitcher::Impl : GlassPanel {
     }
 
     // ---------- mouse ----------
-    void mouse(UINT msg, LPARAM lp) {
-        POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}, screen{};
-        GetCursorPos(&screen);
-        if (msg == WM_MOUSEMOVE && screen.x == mouseAt.x && screen.y == mouseAt.y) return;  // the panel came up under it
-        mouseAt = screen;
+    // Chooses what is below the pointer. app or window: which card that is, or -1.
+    struct Hit { int app, window; double x, y; };
+    Hit hover(POINT p) {
         const double x = p.x - px(kGlassMargin) - wide / 2, y = p.y - px(kGlassMargin);
         const auto hit = [&](const std::vector<Rect>& all) {
             const auto it = std::find_if(all.begin(), all.end(), [&](const Rect& r) { return r.contains(x, y); });
@@ -645,9 +728,46 @@ struct AppSwitcher::Impl : GlassPanel {
             pick.window = window;
             changed();
         }
+        return {app, window, x, y};
+    }
+
+    void mouse(UINT msg, LPARAM lp) {
+        POINT screen{};
+        GetCursorPos(&screen);
+        if (msg == WM_MOUSEMOVE && screen.x == mouseAt.x && screen.y == mouseAt.y) return;  // the panel came up under it
+        mouseAt = screen;
+        const auto [app, window, x, y] = hover({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
         if (msg != WM_LBUTTONUP) return;
         if (app >= 0 || window >= 0) commit();
         else if (std::abs(x) > layout.w / 2 || y < 0 || y > layout.h) end();
+    }
+
+    // ---------- something dragged ----------
+    // OLE calls this all the time, also while the pointer rests.
+    void dragOver(POINT screen) {
+        if (!active || !shown || closing || (screen.x == mouseAt.x && screen.y == mouseAt.y)) return;
+        // A hand that holds the button is never quite still; the card that came up below it was not chosen.
+        if (!dragMoved && std::hypot(screen.x - mouseAt.x, screen.y - mouseAt.y) < px(8)) return;
+        dragMoved = true;
+        mouseAt = screen;
+        ScreenToClient(hwnd, &screen);
+        const Hit h = hover(screen);
+        rest(h.app, h.app >= 0 ? -1 : h.window);
+    }
+
+    void rest(int app, int window) {
+        if (app == restApp && window == restWindow) return;
+        restApp = app;
+        restWindow = window;
+        if (app < 0 && window < 0) KillTimer(hwnd, kTimerSpring);
+        else SetTimer(hwnd, kTimerSpring, app >= 0 && apps[std::size_t(app)].windows.size() > 1 ? kSpringManyMs : kSpringMs, nullptr);
+    }
+
+    // As if Alt was let go: the chord gives the right to change what is in front. Alt goes up with it although the user may still
+    // hold it, because Explorer makes a shortcut of what is dropped with Alt down.
+    void spring() {
+        if (KeyboardHook::sendBridge(KeyboardHook::kSwitchKey, GetAsyncKeyState(VK_RMENU) < 0 ? VK_RMENU : VK_LMENU)) KillTimer(hwnd, kTimerSpring);
+        else SetTimer(hwnd, kTimerSpring, 20, nullptr);  // another chord is on its way
     }
 
     static LRESULT CALLBACK wndProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
@@ -663,6 +783,7 @@ struct AppSwitcher::Impl : GlassPanel {
         case WM_TIMER:
             if (wp == kTimerShow) show();
             else if (wp == kTimerWatch) watch();
+            else if (wp == kTimerSpring) spring();
             return 0;
         case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
         case WM_MOUSEMOVE: case WM_LBUTTONUP:

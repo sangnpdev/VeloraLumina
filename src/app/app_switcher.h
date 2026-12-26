@@ -2,6 +2,7 @@
 // Alt+Tab as on a Mac (ADR-024): one row with an icon per app, and live pictures of the windows of the chosen one when it has several.
 // Never takes the focus: the keyboard hook sends the keys while Alt is down, and its chord when Alt is let go. The one exception:
 // an elevated window is in front. The hook is blind then, Windows' own switcher starts, and this one takes the focus from it.
+// Takes a drag along: resting on a card brings its window to the front, and the drop happens there.
 // Lives on the UI thread like the search panel, hidden and at rest until Alt+Tab.
 #include <windows.h>
 

@@ -36,8 +36,15 @@ and the windows of the chosen app are a second step. Windows has no setting for 
     own. Its window (`ForegroundStaging`, then `XamlExplorerHostIslandWindow`) comes to the front about 50 ms before it is drawn; we
     see that through a foreground hook, which exists only while the option is on, and take the focus. From then on the keys reach us.
     Only this way does the panel have the focus. If Microsoft renames these classes, Windows' switcher stays, as it was before.
+13. **A drag goes on through the panel.** OLE asks the window below the pointer, whoever has the mouse, so the panel is a drop target.
+    Letting go of Alt works as always. Resting on a card for 450 ms (900 ms on an app with several windows, to leave time to reach
+    one of them) brings that window to the front, through the chord of point 2. Alt goes up with that chord even if the user still
+    holds it: Explorer makes a shortcut of what is dropped with Alt down. The panel comes up on the monitor of the pointer, and
+    nothing is chosen until the pointer has moved 8 px, since a hand that holds a button is never quite still.
 
 ## Consequences
 
+- Something dropped on a card itself goes nowhere: its window comes to the front and the file stays where it was. OLE has no way to
+  pass a drop on, and replaying it at a place the user has not seen could move a file into the wrong folder.
 - `W` and `Q` send `WM_CLOSE`: an app that asks about unsaved work does so, and stays until it is answered.
 - When a chosen app has more windows than fit in one row (about 12 or more), the last ones have no picture; the arrow keys still reach them.

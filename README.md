@@ -118,7 +118,7 @@ Useful `integration` keys:
 | `search` | `false` | `true`: `Win+S` opens the search panel instead of Windows Search (needs `takeoverWinTab`; files need Everything) |
 | `searchWithWinKey` | `false` | `true`: a tap of Win alone opens the search panel too (needs `search`; goes before `winKeyAlone`). Start still opens by click or `Ctrl+Esc` |
 | `capsLockOverview` | `false` | `true`: `CapsLock` opens the overview; `Shift+CapsLock` still switches capitals (needs `takeoverWinTab`) |
-| `appSwitcher` | `false` | `true`: `Alt+Tab` switches between apps instead of windows (needs `takeoverWinTab`) |
+| `appSwitcher` | `false` | `true`: `Alt+Tab` switches between apps instead of windows; while dragging a file, rest on an app to bring it to the front and drop there (needs `takeoverWinTab`) |
 | `touchpadGestures` | `false` | `true`: gestures with three and four fingers on a precision touchpad (needs `takeoverWinTab`, and "Nothing" for three-finger swipes and taps and four-finger swipes in Settings › Bluetooth & devices › Touchpad) |
 | `hotkey` | `""` (off) | Optional always-on hotkey: Ctrl, Alt, Shift, Win + A–Z, 0–9, F1–F24, Space or an arrow; or `Pause` alone |
 | `appExposeHotkey` | `Ctrl+Shift+Alt+Down` | App Exposé chord; press it again to close |
